@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "callweave_internal.h"
 #include "report.h"
@@ -14,6 +15,8 @@ size_t read_queue_diagnostics(
     struct cw_queue_diagnostic diagnostics[MAX_ASYNC_HOPS],
     struct async_hop_stats raw[MAX_ASYNC_HOPS]);
 bool print_queue_diagnostics(struct output_options *output, bool final);
+size_t capture_open_async_chains(
+    struct output_options *output, uint64_t now_ns);
 int handle_event(void *context, void *data, size_t data_size);
 
 #endif

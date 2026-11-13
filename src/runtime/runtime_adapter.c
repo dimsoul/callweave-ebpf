@@ -79,6 +79,8 @@ int cw_runtime_register_callback(
     };
     int error;
 
+    if (registry && registry->detached)
+        return 0;
     if (!registry || !callback || registry->pid <= 0 ||
         !registry->entry_program || !registry->return_program)
         return -EINVAL;
@@ -228,18 +230,29 @@ size_t cw_runtime_internal_callback_count(
     return count;
 }
 
-void cw_runtime_callback_registry_destroy(
+void cw_runtime_callback_registry_detach(
     struct cw_runtime_callback_registry *registry)
 {
     size_t index;
 
     if (!registry)
         return;
+    registry->detached = true;
     for (index = 0; index < registry->callback_count; index++) {
         bpf_link__destroy(
             registry->callbacks[index].return_link);
         bpf_link__destroy(registry->callbacks[index].entry);
+        registry->callbacks[index].return_link = NULL;
+        registry->callbacks[index].entry = NULL;
     }
+}
+
+void cw_runtime_callback_registry_destroy(
+    struct cw_runtime_callback_registry *registry)
+{
+    if (!registry)
+        return;
+    cw_runtime_callback_registry_detach(registry);
     free(registry->callbacks);
     registry->callbacks = NULL;
     registry->callback_count = 0;

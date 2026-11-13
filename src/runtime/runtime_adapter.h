@@ -27,6 +27,7 @@ struct cw_runtime_callback_registry {
     const char *runtime_name;
     const char *runtime_module;
     bool attach_runtime_callbacks;
+    bool detached;
     struct bpf_program *entry_program;
     struct bpf_program *return_program;
     struct cw_runtime_callback_attachment *callbacks;
@@ -55,6 +56,9 @@ size_t cw_runtime_user_callback_count(
 size_t cw_runtime_internal_callback_count(
     const struct cw_runtime_callback_registry *registry);
 void cw_runtime_callback_registry_destroy(
+    struct cw_runtime_callback_registry *registry);
+/* Keep callback names/counts available to the final report. */
+void cw_runtime_callback_registry_detach(
     struct cw_runtime_callback_registry *registry);
 
 #endif

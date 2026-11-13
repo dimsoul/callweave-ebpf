@@ -101,9 +101,38 @@ static struct cw_runtime_record *new_record(
         return NULL;
     record->fd = -1;
     record->chain.kind = report->mode;
+    record->chain.global_ids = !strcmp(report->mode, "io_uring");
     record->chain.name = record->name;
     report->records[report->count++] = record;
     return record;
+}
+
+static struct cw_runtime_record *new_open_record(
+    struct cw_runtime_report *report)
+{
+    struct cw_runtime_record *record;
+    size_t index;
+
+    if (!report || report->count < CW_RUNTIME_REPORT_MAX_RECORDS)
+        return new_record(report);
+    for (index = report->count; index > 0; index--) {
+        if (report->records[index - 1]->chain.state !=
+            CW_REPORT_COMPLETE)
+            continue;
+        record = calloc(1, sizeof(*record));
+        if (!record)
+            return NULL;
+        free(report->records[index - 1]);
+        record->fd = -1;
+        record->chain.kind = report->mode;
+        record->chain.global_ids = !strcmp(report->mode, "io_uring");
+        record->chain.name = record->name;
+        report->records[index - 1] = record;
+        report->dropped++;
+        return record;
+    }
+    report->dropped++;
+    return NULL;
 }
 
 static struct cw_report_hop *add_hop(
@@ -397,6 +426,50 @@ int cw_runtime_report_capture_io_uring_callback(
     return 0;
 }
 
+int cw_runtime_report_capture_open_io_uring(
+    struct cw_runtime_report *report, uint64_t request,
+    const struct io_uring_request_state *state, uint64_t now_ns,
+    const char *operation)
+{
+    struct cw_runtime_record *record;
+    struct cw_report_hop *hop;
+    char source[CW_RUNTIME_LABEL_SIZE];
+    uint64_t age;
+
+    if (!report || !state)
+        return 0;
+    record = new_open_record(report);
+    if (!record)
+        return report->count >= CW_RUNTIME_REPORT_MAX_RECORDS ? 0 : -1;
+    if (!operation)
+        operation = "IO";
+    age = now_ns > state->submit_ns ? now_ns - state->submit_ns : 0;
+    record->match_id = request;
+    record->match_data = state->user_data;
+    record->fd = state->fd;
+    snprintf(record->name, sizeof(record->name),
+             "%s user_data=0x%llx · final CQE missing",
+             operation, (unsigned long long)state->user_data);
+    record->chain.timestamp_ms = realtime_milliseconds(state->submit_ns);
+    record->chain.pid = state->global_pid;
+    record->chain.tid = state->global_tid;
+    copy_comm(record->chain.comm, state->comm);
+    record->chain.state = CW_REPORT_OPEN_IO_URING_CQE;
+    record->chain.open_age_ns = age;
+    snprintf(source, sizeof(source), "SQE %s", operation);
+    hop = add_hop(record, source, "final CQE not observed");
+    if (!hop)
+        return -1;
+    hop->pid = state->global_pid;
+    hop->tid = state->global_tid;
+    copy_comm(hop->comm, state->comm);
+    hop->key = state->user_data;
+    hop->work_ns = age;
+    hop->work_kind = CW_REPORT_WORK_IN_FLIGHT;
+    update_duration(record);
+    return 0;
+}
+
 static struct cw_runtime_record *find_epoll_record(
     struct cw_runtime_report *report, uint64_t ready_ns,
     int fd, uint64_t data)
@@ -603,6 +676,117 @@ int cw_runtime_report_capture_epoll_callback(
     return 0;
 }
 
+int cw_runtime_report_capture_open_epoll(
+    struct cw_runtime_report *report,
+    const struct cw_epoll_dispatch_item *item,
+    uint32_t pid, uint32_t tid, uint64_t now_ns,
+    const char *callback_name, bool callback_expected)
+{
+    struct cw_runtime_record *record;
+    struct cw_report_hop *hop;
+    char target[CW_RUNTIME_LABEL_SIZE];
+    char comm[16] = {0};
+    uint64_t age;
+
+    if (!report || !item)
+        return 0;
+    record = find_epoll_record(report, item->ready_ns, item->fd, item->data);
+    if (!record)
+        record = new_open_record(report);
+    if (record && !record->match_ns) {
+        record->match_ns = item->ready_ns;
+        record->match_data = item->data;
+        record->fd = item->fd;
+        record->chain.timestamp_ms = realtime_milliseconds(item->ready_ns);
+        record->chain.pid = pid;
+        record->chain.tid = tid;
+        copy_comm(record->chain.comm, comm);
+    }
+    if (!record)
+        return report->count >= CW_RUNTIME_REPORT_MAX_RECORDS ? 0 : -1;
+    if (callback_expected)
+        format_callback_label(report, callback_name, target, sizeof(target));
+    else
+        snprintf(target, sizeof(target), "I/O dispatch");
+    age = now_ns > item->ready_ns ? now_ns - item->ready_ns : 0;
+    snprintf(record->name, sizeof(record->name),
+             "ready fd=%d · %s missing", item->fd,
+             callback_expected ? "callback" : "I/O");
+    record->chain.state = callback_expected ?
+        CW_REPORT_OPEN_EPOLL_CALLBACK : CW_REPORT_OPEN_EPOLL_IO;
+    record->chain.open_age_ns = age;
+    hop = add_hop(record, "ready event", target);
+    if (!hop)
+        return -1;
+    hop->pid = pid;
+    hop->tid = tid;
+    hop->key = item->data;
+    hop->queue_ns = age;
+    update_duration(record);
+    return 0;
+}
+
+int cw_runtime_report_capture_open_epoll_callback(
+    struct cw_runtime_report *report,
+    const struct cw_epoll_callback_event *event, uint64_t now_ns,
+    const char *callback_name)
+{
+    struct cw_runtime_record *record;
+    struct cw_report_hop *hop;
+    char label[CW_RUNTIME_LABEL_SIZE];
+    uint64_t age;
+
+    if (!report || !event)
+        return 0;
+    record = find_epoll_record(report, event->ready_ns, event->fd, event->data);
+    if (!record || record->callback_added)
+        record = new_open_record(report);
+    if (!record)
+        return report->count >= CW_RUNTIME_REPORT_MAX_RECORDS ? 0 : -1;
+    format_callback_label(report, callback_name, label, sizeof(label));
+    age = now_ns > event->start_ns ? now_ns - event->start_ns : 0;
+    snprintf(record->name, sizeof(record->name), "%s fd=%d", label, event->fd);
+    record->chain.timestamp_ms = realtime_milliseconds(event->ready_ns);
+    record->chain.pid = event->pid;
+    record->chain.tid = event->tid;
+    copy_comm(record->chain.comm, event->comm);
+    record->chain.state = CW_REPORT_OPEN_EPOLL_RETURN;
+    record->chain.open_age_ns = age;
+    hop = add_hop(record, "ready event", label);
+    if (!hop)
+        return -1;
+    hop->pid = event->pid;
+    hop->tid = event->tid;
+    hop->target_tid = event->tid;
+    copy_comm(hop->comm, event->comm);
+    hop->key = event->callback_key ? event->callback_key : event->data;
+    hop->queue_ns = event->delay_ns;
+    hop->work_ns = age;
+    /* A live frame has no final scheduler-state accounting. Elapsed wall
+     * time must not be presented as on-CPU time. */
+    hop->work_kind = CW_REPORT_WORK_ELAPSED;
+    record->callback_added = true;
+    update_duration(record);
+    return 0;
+}
+
+int cw_runtime_report_write_open_json(
+    struct cw_runtime_report *report, FILE *stream)
+{
+    size_t index;
+
+    if (!report || !stream)
+        return 0;
+    for (index = 0; index < report->count; index++) {
+        if (report->records[index]->chain.state == CW_REPORT_COMPLETE)
+            continue;
+        if (cw_write_chain_json(stream, &report->records[index]->chain) ||
+            fputc('\n', stream) == EOF)
+            return -1;
+    }
+    return 0;
+}
+
 int cw_runtime_report_write(
     struct cw_runtime_report *report, FILE *stream)
 {
@@ -621,7 +805,8 @@ int cw_runtime_report_write(
         return -1;
     for (index = 0; index < report->count; index++) {
         if (!strcmp(report->mode, "io_uring") &&
-            !report->records[index]->completion_added)
+            !report->records[index]->completion_added &&
+            report->records[index]->chain.state == CW_REPORT_COMPLETE)
             continue;
         if (cw_html_report_write(stream, &report->records[index]->chain,
                                  &first))

@@ -285,7 +285,12 @@ sudo ./callweave -p PID \
 
 Standalone epoll, libuv, libevent, and io_uring modes provide both structured
 JSON and the same tabbed HTML report surface. Runtime Sequence views retain
-only observed phases, such as SQE→CQE→callback or ready→callback. See
+only observed phases, such as SQE→CQE→callback or ready→callback. When capture
+stops before a chain closes, Callweave snapshots pending correlation state and
+marks the operation `OPEN` instead of silently losing it: source→missing target,
+target entry→missing return, SQE→missing final CQE, or ready→missing callback/I/O.
+The HTML **Unfinished** view shows the last stage and age at stop; `OPEN` is
+stop-time evidence, not by itself a hang verdict. See
 [JSON and HTML output](docs/output/reports.md).
 
 ### Multi-hop asynchronous chain

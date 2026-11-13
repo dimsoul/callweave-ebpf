@@ -77,6 +77,58 @@ const char *cw_io_uring_opcode_name(uint8_t opcode)
     }
 }
 
+size_t cw_io_uring_capture_open_requests(
+    struct output_options *output, uint64_t now_ns)
+{
+    uint64_t key = 0;
+    uint64_t next_key;
+    const void *previous = NULL;
+    size_t count = 0;
+
+    if (!output || output->io_uring_requests_map_fd < 0)
+        return 0;
+    while (!cw_capture_cancelled(output->control) &&
+           !bpf_map_get_next_key(
+               output->io_uring_requests_map_fd, previous, &next_key)) {
+        struct io_uring_request_state state;
+
+        key = next_key;
+        previous = &key;
+        if (bpf_map_lookup_elem(
+                output->io_uring_requests_map_fd, &key, &state))
+            continue;
+        if (!count)
+            fprintf(output->json_output ? stderr : stdout,
+                    "\nOpen io_uring requests at capture stop\n"
+                    "  State is a stop-time snapshot; it does not by itself "
+                    "prove a hung request.\n");
+        fprintf(output->json_output ? stderr : stdout,
+                "  OPEN  SQE %-12s user_data=0x%016llx fd=%d "
+                "age=",
+                cw_io_uring_opcode_name(state.opcode),
+                (unsigned long long)state.user_data, state.fd);
+        {
+            FILE *stream = output->json_output ? stderr : stdout;
+            char interval[64];
+            uint64_t age = now_ns > state.submit_ns ?
+                now_ns - state.submit_ns : 0;
+
+            format_interval(interval, sizeof(interval), age);
+            fprintf(stream, "%s (final CQE not observed)\n", interval);
+        }
+        if (output->runtime_report &&
+            cw_runtime_report_capture_open_io_uring(
+                output->runtime_report, key, &state, now_ns,
+                cw_io_uring_opcode_name(state.opcode))) {
+            fprintf(stderr,
+                    "failed to collect open io_uring report data\n");
+            output->export_failed = true;
+        }
+        count++;
+    }
+    return count;
+}
+
 int cw_io_uring_write_json_string(
     FILE *stream, const char *text, size_t size)
 {

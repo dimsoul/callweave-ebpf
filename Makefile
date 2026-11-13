@@ -68,6 +68,7 @@ LIBUV_THREADPOOL_TEST_BINARY := test/trace_libuv_threadpool_contention
 LIBEVENT_TEST_BINARY := test/trace_libevent_test
 LIBEVENT_BLOCKING_ACCEPT_TEST_BINARY := test/trace_libevent_blocking_accept
 REPORT_TEST_BINARY := test/trace_report_test
+UNFINISHED_TEST_BINARY := test/trace_unfinished_test
 BPF_OBJECT := src/callweave.bpf.o
 VMLINUX_HEADER := src/vmlinux.h
 SKELETON_HEADER := src/callweave.skel.h
@@ -79,7 +80,8 @@ SKELETON_HEADER := src/callweave.skel.h
 all: $(BINARY) $(TEST_BINARY) $(ASYNC_TEST_BINARY) \
 	$(THREAD_POOL_TEST_BINARY) $(COMPLEX_ASYNC_TEST_BINARY) \
 	$(LOCK_TEST_BINARY) $(IO_URING_TEST_BINARY) $(EPOLL_TEST_BINARY) \
-	$(REPORT_TEST_BINARY) $(LIBUV_DEFAULT_TARGETS) $(LIBEVENT_DEFAULT_TARGETS)
+	$(REPORT_TEST_BINARY) $(UNFINISHED_TEST_BINARY) \
+	$(LIBUV_DEFAULT_TARGETS) $(LIBEVENT_DEFAULT_TARGETS)
 
 $(VMLINUX_HEADER):
 	@test -r /sys/kernel/btf/vmlinux || \
@@ -87,7 +89,7 @@ $(VMLINUX_HEADER):
 	$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@
 
 $(BPF_OBJECT): src/callweave.bpf.c \
-		src/core/core_config.h src/async/async_config.h \
+		src/core/core_config.h src/core/capture.bpf.h src/async/async_config.h \
 		src/async/async_lifecycle.h \
 		src/epoll/epoll_config.h src/epoll/epoll_shared.h \
 		src/epoll/epoll.bpf.maps.h src/epoll/epoll.bpf.progs.h \
@@ -151,6 +153,10 @@ $(BINARY): src/callweave.c src/core/capture_control.c \
 		$(LIBBPF_LIBS) $(LIBELF_LIBS) $(ZLIB_LIBS)
 
 $(TEST_BINARY): test/test.c
+	$(CC) -std=gnu11 -O0 -g -Wall -Wextra -fno-omit-frame-pointer -fno-inline \
+		-rdynamic $< -o $@ -pthread
+
+$(UNFINISHED_TEST_BINARY): test/test_unfinished.c
 	$(CC) -std=gnu11 -O0 -g -Wall -Wextra -fno-omit-frame-pointer -fno-inline \
 		-rdynamic $< -o $@ -pthread
 
@@ -235,7 +241,7 @@ test-libevent: $(LIBEVENT_TEST_BINARY) \
 test-program: $(TEST_BINARY) $(ASYNC_TEST_BINARY) \
 	$(THREAD_POOL_TEST_BINARY) $(COMPLEX_ASYNC_TEST_BINARY) \
 	$(LOCK_TEST_BINARY) $(IO_URING_TEST_BINARY) $(EPOLL_TEST_BINARY) \
-	$(REPORT_TEST_BINARY)
+	$(REPORT_TEST_BINARY) $(UNFINISHED_TEST_BINARY)
 
 demo-async: all
 	bash test/run_async_demo.sh
@@ -257,7 +263,8 @@ clean:
 	rm -f $(BINARY) $(TEST_BINARY) $(ASYNC_TEST_BINARY) \
 		$(THREAD_POOL_TEST_BINARY) $(COMPLEX_ASYNC_TEST_BINARY) \
 		$(LOCK_TEST_BINARY) $(IO_URING_TEST_BINARY) \
-		$(EPOLL_TEST_BINARY) $(REPORT_TEST_BINARY) $(BPF_OBJECT) \
+		$(EPOLL_TEST_BINARY) $(REPORT_TEST_BINARY) $(UNFINISHED_TEST_BINARY) \
+		$(BPF_OBJECT) \
 		$(LIBUV_TEST_BINARY) $(LIBUV_WORK_TEST_BINARY) \
 		$(LIBUV_THREADPOOL_TEST_BINARY) \
 		$(LIBEVENT_TEST_BINARY) \

@@ -29,6 +29,9 @@ get_io_uring_ring_stats(u64 ring_ctx, u32 owner_pid)
 SEC("raw_tp/io_uring_create")
 int trace_io_uring_create(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 pid_tgid;
     u64 ring_ctx = ctx->args[1];
     struct io_uring_ring_stats *stats;
@@ -55,6 +58,9 @@ int trace_io_uring_create(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_register")
 int trace_io_uring_register(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 ring_ctx = ctx->args[0];
     struct io_uring_ring_stats *stats;
 
@@ -74,6 +80,9 @@ int trace_io_uring_register(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_submit_req")
 int trace_io_uring_submit_req(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct io_kiocb *request = (struct io_kiocb *)ctx->args[0];
     struct io_uring_request_state state = {
         .fd = -1,
@@ -151,6 +160,9 @@ int trace_io_uring_submit_req(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_defer")
 int trace_io_uring_defer(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 request_key = ctx->args[0];
     struct io_uring_request_state *state;
     struct io_uring_ring_stats *ring_stats;
@@ -174,6 +186,9 @@ int trace_io_uring_defer(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_queue_async_work")
 int trace_io_uring_queue_async_work(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 request_key = ctx->args[0];
     struct io_uring_request_state *state;
     struct io_uring_ring_stats *ring_stats;
@@ -201,6 +216,9 @@ int trace_io_uring_queue_async_work(struct bpf_raw_tracepoint_args *ctx)
 SEC("kprobe/io_wq_submit_work")
 int BPF_KPROBE(trace_io_wq_submit_work, struct io_wq_work *work)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct io_kiocb *request;
     struct io_uring_request_state *state;
     u64 request_key;
@@ -219,6 +237,9 @@ int BPF_KPROBE(trace_io_wq_submit_work, struct io_wq_work *work)
 SEC("raw_tp/io_uring_poll_arm")
 int trace_io_uring_poll_arm(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 request_key = ctx->args[0];
     struct io_uring_request_state *state;
     struct io_uring_ring_stats *ring_stats;
@@ -239,6 +260,9 @@ int trace_io_uring_poll_arm(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_file_get")
 int trace_io_uring_file_get(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct io_kiocb *request = (struct io_kiocb *)ctx->args[0];
     struct io_uring_request_state *state;
     u64 request_key = (u64)request;
@@ -254,6 +278,9 @@ int trace_io_uring_file_get(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_cqring_wait")
 int trace_io_uring_cqring_wait(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 ring_ctx = ctx->args[0];
     struct io_uring_ring_stats *stats;
 
@@ -270,6 +297,9 @@ int trace_io_uring_cqring_wait(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_cqe_overflow")
 int trace_io_uring_cqe_overflow(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 ring_ctx = ctx->args[0];
     struct io_uring_ring_stats *stats;
 
@@ -286,6 +316,9 @@ int trace_io_uring_cqe_overflow(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_req_failed")
 int trace_io_uring_req_failed(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct io_uring_sqe *sqe =
         (struct io_uring_sqe *)ctx->args[0];
     struct io_kiocb *request =
@@ -395,6 +428,9 @@ static __always_inline void record_io_uring_link(
 SEC("raw_tp/io_uring_link")
 int trace_io_uring_link(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     if (cw_io_uring_cfg.enabled)
         record_io_uring_link(
             (struct io_kiocb *)ctx->args[1],
@@ -405,6 +441,9 @@ int trace_io_uring_link(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_fail_link")
 int trace_io_uring_fail_link(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     if (cw_io_uring_cfg.enabled)
         record_io_uring_link(
             (struct io_kiocb *)ctx->args[0],
@@ -415,6 +454,9 @@ int trace_io_uring_fail_link(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/io_uring_complete")
 int trace_io_uring_complete(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct io_kiocb *request = (struct io_kiocb *)ctx->args[1];
     struct io_uring_cqe *completion =
         (struct io_uring_cqe *)ctx->args[2];
@@ -644,6 +686,9 @@ int trace_io_uring_complete(struct bpf_raw_tracepoint_args *ctx)
 SEC("uprobe")
 int trace_io_uring_callback(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct io_uring_completion_key key = {0};
     struct io_uring_completion_context *completion;
     struct io_uring_callback_event *event;

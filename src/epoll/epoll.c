@@ -149,6 +149,125 @@ const char *cw_epoll_wake_action_name(uint32_t action)
     }
 }
 
+size_t cw_epoll_capture_open_dispatches(
+    struct output_options *output, uint64_t now_ns)
+{
+    struct cw_epoll_dispatch_key key = {0};
+    struct cw_epoll_dispatch_key next_key;
+    const void *previous = NULL;
+    bool callback_expected;
+    size_t count = 0;
+    FILE *stream;
+
+    if (!output || output->epoll_dispatch_candidates_map_fd < 0)
+        return 0;
+    callback_expected = output->epoll_callback_name ||
+                        output->libuv_mode || output->libevent_mode;
+    stream = output->json_output ? stderr : stdout;
+    while (!cw_capture_cancelled(output->control) &&
+           !bpf_map_get_next_key(
+               output->epoll_dispatch_candidates_map_fd,
+               previous, &next_key)) {
+        struct cw_epoll_dispatch_candidate candidate;
+        struct cw_epoll_dispatch_batch batch = {0};
+        uint32_t pid;
+        uint32_t tid;
+        uint64_t age;
+        char interval[64];
+
+        key = next_key;
+        previous = &key;
+        if (bpf_map_lookup_elem(
+                output->epoll_dispatch_candidates_map_fd,
+                &key, &candidate))
+            continue;
+        if (callback_expected &&
+            (candidate.item.flags &
+             (CW_EPOLL_DISPATCH_CALLBACK_STARTED |
+              CW_EPOLL_DISPATCH_CALLBACK_COMPLETED)))
+            continue;
+        if (!callback_expected &&
+            (candidate.item.flags & CW_EPOLL_DISPATCH_CONSUMED))
+            continue;
+        pid = (uint32_t)(key.pid_tgid >> 32);
+        tid = (uint32_t)key.pid_tgid;
+        if (output->epoll_dispatch_batches_map_fd >= 0 &&
+            !bpf_map_lookup_elem(output->epoll_dispatch_batches_map_fd,
+                                 &key.pid_tgid, &batch)) {
+            pid = batch.pid;
+            tid = batch.tid;
+        }
+        age = now_ns > candidate.item.ready_ns ?
+            now_ns - candidate.item.ready_ns : 0;
+        format_interval(interval, sizeof(interval), age);
+        if (!count)
+            fprintf(stream,
+                    "\nOpen epoll dispatches at capture stop\n"
+                    "  State is a stop-time snapshot; it does not by itself "
+                    "prove a stalled event loop.\n");
+        fprintf(stream,
+                "  OPEN  ready fd=%d data=0x%016llx TID=%u age=%s "
+                "(%s not observed)\n",
+                candidate.item.fd,
+                (unsigned long long)candidate.item.data,
+                tid, interval,
+                callback_expected ? "callback entry" : "I/O dispatch");
+        if (output->runtime_report &&
+            cw_runtime_report_capture_open_epoll(
+                output->runtime_report, &candidate.item,
+                pid, tid, now_ns, output->epoll_callback_name,
+                callback_expected)) {
+            fprintf(stderr,
+                    "failed to collect open epoll report data\n");
+            output->export_failed = true;
+        }
+        count++;
+    }
+    if (callback_expected && output->epoll_callback_frames_map_fd >= 0) {
+        struct cw_epoll_callback_key frame_key = {0}, next_frame_key;
+
+        previous = NULL;
+        while (!cw_capture_cancelled(output->control) &&
+               !bpf_map_get_next_key(output->epoll_callback_frames_map_fd,
+                                     previous, &next_frame_key)) {
+            struct cw_epoll_callback_frame frame;
+            char callback_label[256];
+            const char *name = output->epoll_callback_name;
+            uint64_t age;
+            char interval[64];
+
+            frame_key = next_frame_key;
+            previous = &frame_key;
+            if (bpf_map_lookup_elem(output->epoll_callback_frames_map_fd,
+                                    &frame_key, &frame) || !frame.matched)
+                continue;
+            if (output->runtime_callbacks && frame.event.callback_address &&
+                !cw_runtime_format_callback(output->runtime_callbacks,
+                    frame.event.callback_address, callback_label,
+                    sizeof(callback_label)))
+                name = callback_label;
+            age = now_ns > frame.event.start_ns ?
+                now_ns - frame.event.start_ns : 0;
+            format_interval(interval, sizeof(interval), age);
+            if (!count)
+                fprintf(stream, "\nOpen epoll dispatches at capture stop\n"
+                        "  State is a stop-time snapshot; it does not by itself "
+                        "prove a stalled event loop.\n");
+            fprintf(stream, "  OPEN  %s fd=%d TID=%u age=%s "
+                    "(callback entered; return not observed)\n",
+                    name ? name : "callback", frame.event.fd,
+                    frame.event.tid, interval);
+            if (cw_runtime_report_capture_open_epoll_callback(
+                    output->runtime_report, &frame.event, now_ns, name)) {
+                fprintf(stderr, "failed to collect open callback report data\n");
+                output->export_failed = true;
+            }
+            count++;
+        }
+    }
+    return count;
+}
+
 bool cw_epoll_resource_single_read(const char *resource)
 {
     return resource &&

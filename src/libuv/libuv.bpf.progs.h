@@ -56,12 +56,18 @@ static __always_inline int cw_libuv_poll_init_enter(
 SEC("uprobe")
 int trace_libuv_poll_init_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libuv_poll_init_enter(ctx);
 }
 
 SEC("uprobe")
 int trace_libuv_poll_init_socket_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libuv_poll_init_enter(ctx);
 }
 
@@ -101,18 +107,27 @@ static __always_inline int cw_libuv_poll_init_exit(
 SEC("uretprobe")
 int trace_libuv_poll_init_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libuv_poll_init_exit(ctx);
 }
 
 SEC("uretprobe")
 int trace_libuv_poll_init_socket_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libuv_poll_init_exit(ctx);
 }
 
 SEC("uprobe")
 int trace_libuv_poll_start_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libuv_start_state state = {0};
     __u32 tid;
     __u32 global_pid;
@@ -137,6 +152,9 @@ int trace_libuv_poll_start_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libuv_poll_start_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libuv_start_state *state;
     struct cw_libuv_poll_handle *handle;
@@ -201,6 +219,9 @@ done:
 SEC("uprobe")
 int trace_libuv_poll_stop_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libuv_stop_state state = {0};
     __u32 tid;
     __u32 global_pid;
@@ -223,6 +244,9 @@ int trace_libuv_poll_stop_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libuv_poll_stop_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libuv_stop_state *state;
     struct cw_libuv_poll_handle *handle;
@@ -250,6 +274,9 @@ int trace_libuv_poll_stop_return(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_libuv_close_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libuv_handle_key key = {0};
     struct cw_libuv_counters *counters;
     __u32 tid;

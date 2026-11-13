@@ -414,6 +414,9 @@ static __always_inline void cw_epoll_record_wake_wait(
 SEC("raw_tp/sys_enter")
 int trace_epoll_wake_sys_enter(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct pt_regs *registers = (struct pt_regs *)ctx->args[0];
     __s32 syscall_nr = (__s32)ctx->args[1];
     __u64 pid_tgid;
@@ -471,6 +474,9 @@ int trace_epoll_wake_sys_enter(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/sys_exit")
 int trace_epoll_wake_sys_exit(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_epoll_wait_state *wait =
         bpf_map_lookup_elem(&epoll_wake_wait_states, &pid_tgid);
@@ -495,6 +501,9 @@ int trace_epoll_wake_sys_exit(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/signal_generate")
 int trace_epoll_signal_generate(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u32 signal_number = (__u32)ctx->args[0];
     struct task_struct *target =
         (struct task_struct *)ctx->args[2];

@@ -89,7 +89,13 @@ struct output_options {
     int wait_stack_map_fd;
     int async_hop_stats_map_fd;
     int async_worker_stats_map_fd;
+    int async_contexts_map_fd;
+    int active_lineages_map_fd;
+    int async_target_invocations_map_fd;
+    int final_lineages_map_fd;
+    int invocation_states_map_fd;
     int io_uring_stack_map_fd;
+    int io_uring_requests_map_fd;
     int io_uring_counters_map_fd;
     int io_uring_aggregate_map_fd;
     int io_uring_result_map_fd;
@@ -97,6 +103,9 @@ struct output_options {
     int io_uring_failure_map_fd;
     int io_uring_link_map_fd;
     int epoll_stack_map_fd;
+    int epoll_dispatch_candidates_map_fd;
+    int epoll_callback_frames_map_fd;
+    int epoll_dispatch_batches_map_fd;
     int epoll_counters_map_fd;
     int epoll_loop_stats_map_fd;
     int epoll_resource_stats_map_fd;

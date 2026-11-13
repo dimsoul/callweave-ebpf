@@ -16,6 +16,34 @@
 #include "callweave_internal.h"
 #include "report.h"
 
+struct async_context_key_snapshot {
+    uint32_t global_pid;
+    uint32_t reserved;
+    uint64_t value;
+};
+
+struct invocation_key_snapshot {
+    uint64_t pid_tgid;
+    uint32_t depth;
+    uint32_t reserved;
+};
+
+struct invocation_state_snapshot {
+    uint64_t start_ns;
+    uint64_t offcpu_ns;
+    uint64_t blocked_ns;
+    uint64_t runqueue_ns;
+    struct wait_resource wait;
+    uint32_t async_stats_done;
+    uint32_t reserved;
+};
+
+struct async_chain_snapshot {
+    uint32_t hop_count;
+    uint32_t truncated;
+    struct async_hop_event hops[MAX_ASYNC_HOPS];
+};
+
 static const char *futex_operation_name(uint32_t operation)
 {
     switch (operation) {
@@ -519,6 +547,188 @@ static void build_report_chain(const struct stack_trace_event *event,
         copy_report_comm(destination->waker_comm,
                          source->wait.waker_comm);
     }
+}
+
+static int export_open_async_chain(
+    struct output_options *output,
+    const struct async_chain_snapshot *snapshot,
+    const struct invocation_key_snapshot *invocation_key,
+    const struct invocation_state_snapshot *invocation,
+    uint64_t now_ns, bool target_entered)
+{
+    struct stack_trace_event event = {0};
+    struct cw_report_chain chain;
+    struct async_hop_event *last;
+    uint32_t hop_count;
+    uint32_t index;
+    uint64_t age;
+    bool failed = false;
+    FILE *terminal;
+    char interval[64];
+
+    if (!snapshot || !snapshot->hop_count)
+        return 0;
+    hop_count = snapshot->hop_count;
+    if (hop_count > MAX_ASYNC_HOPS)
+        hop_count = MAX_ASYNC_HOPS;
+    event.async_hop_count = hop_count;
+    event.async_truncated = snapshot->truncated;
+    memcpy(event.async_hops, snapshot->hops,
+           hop_count * sizeof(event.async_hops[0]));
+    last = &event.async_hops[hop_count - 1];
+    /* Map keys contain host IDs. Use that namespace consistently for open
+     * chains, including the source hops (important inside containers/WSL). */
+    for (index = 0; index < hop_count; index++) {
+        event.async_hops[index].pid = event.async_hops[index].global_pid;
+        event.async_hops[index].tid = event.async_hops[index].global_tid;
+    }
+    event.pid = last->global_pid;
+    event.tid = target_entered && invocation_key ?
+        (uint32_t)invocation_key->pid_tgid : 0;
+    if (!target_entered)
+        memcpy(event.comm, last->comm, sizeof(event.comm));
+    event.timestamp_ns = last->source_ns;
+    if (target_entered && invocation) {
+        age = now_ns > invocation->start_ns ?
+            now_ns - invocation->start_ns : 0;
+        last->target_ns = age;
+        last->offcpu_ns = invocation->offcpu_ns;
+        last->blocked_ns = invocation->blocked_ns;
+        last->runqueue_ns = invocation->runqueue_ns;
+        last->wait = invocation->wait;
+    } else {
+        age = now_ns > last->source_ns ? now_ns - last->source_ns : 0;
+        last->queue_ns = age;
+    }
+    for (index = 0; index < hop_count; index++)
+        event.duration_ns += event.async_hops[index].queue_ns +
+                             event.async_hops[index].target_ns;
+    build_report_chain(&event, output, &chain);
+    if (!target_entered)
+        chain.tid = last->tid;
+    chain.state = target_entered ?
+        CW_REPORT_OPEN_ASYNC_RETURN : CW_REPORT_OPEN_ASYNC_TARGET;
+    chain.open_age_ns = age;
+    chain.global_ids = true;
+    if (target_entered)
+        chain.hops[hop_count - 1].work_kind = CW_REPORT_WORK_ELAPSED;
+    chain.name = target_entered ?
+        "target return not observed" : "target entry not observed";
+
+    terminal = output->json_output ? stderr : stdout;
+    format_interval(interval, sizeof(interval), age);
+    fprintf(terminal,
+            "  OPEN  hop %u  %s -> %s  key=0x%016llx  age=%s  (%s)\n",
+            chain.hops[hop_count - 1].index,
+            chain.hops[hop_count - 1].source,
+            chain.hops[hop_count - 1].target,
+            (unsigned long long)chain.hops[hop_count - 1].key,
+            interval,
+            target_entered ? "return not observed" :
+                             "target entry not observed");
+
+    if (output->json_stream) {
+        failed = cw_write_chain_json(output->json_stream, &chain) ||
+                 fputc('\n', output->json_stream) == EOF ||
+                 fflush(output->json_stream);
+    }
+    if (!failed && output->report_stream) {
+        failed = cw_html_report_write(
+                     output->report_stream, &chain,
+                     &output->report_first) ||
+                 fflush(output->report_stream);
+    }
+    if (failed) {
+        fprintf(stderr, "failed to export open async chain: %s\n",
+                strerror(errno ? errno : EIO));
+        output->export_failed = true;
+        return -1;
+    }
+    return 1;
+}
+
+size_t capture_open_async_chains(
+    struct output_options *output, uint64_t now_ns)
+{
+    size_t count = 0;
+    bool heading = false;
+
+    if (!output)
+        return 0;
+    if (output->async_contexts_map_fd >= 0) {
+        struct async_context_key_snapshot key = {0};
+        struct async_context_key_snapshot next_key;
+        const void *previous = NULL;
+
+        while (!cw_capture_cancelled(output->control) &&
+               !bpf_map_get_next_key(
+                   output->async_contexts_map_fd,
+                   previous, &next_key)) {
+            struct async_chain_snapshot snapshot;
+            int result;
+
+            key = next_key;
+            previous = &key;
+            if (bpf_map_lookup_elem(
+                    output->async_contexts_map_fd,
+                    &key, &snapshot))
+                continue;
+            if (!heading) {
+                fprintf(output->json_output ? stderr : stdout,
+                        "\nOpen async chains at capture stop\n"
+                        "  State is a stop-time snapshot; it does not by "
+                        "itself prove a hung chain.\n");
+                heading = true;
+            }
+            result = export_open_async_chain(
+                output, &snapshot, NULL, NULL, now_ns, false);
+            if (result > 0)
+                count++;
+        }
+    }
+    const int lineage_fds[] = {output->active_lineages_map_fd,
+                               output->final_lineages_map_fd};
+    const int invocation_fds[] = {output->async_target_invocations_map_fd,
+                                  output->invocation_states_map_fd};
+    for (size_t map_index = 0; map_index < 2; map_index++) {
+        struct invocation_key_snapshot key = {0};
+        struct invocation_key_snapshot next_key;
+        const void *previous = NULL;
+
+        if (lineage_fds[map_index] < 0 || invocation_fds[map_index] < 0)
+            continue;
+        while (!cw_capture_cancelled(output->control) &&
+               !bpf_map_get_next_key(
+                   lineage_fds[map_index],
+                   previous, &next_key)) {
+            struct async_chain_snapshot snapshot;
+            struct invocation_state_snapshot invocation;
+            int result;
+
+            key = next_key;
+            previous = &key;
+            if (bpf_map_lookup_elem(
+                    lineage_fds[map_index],
+                    &key, &snapshot) ||
+                bpf_map_lookup_elem(
+                    invocation_fds[map_index],
+                    &key, &invocation))
+                continue;
+            if (!heading) {
+                fprintf(output->json_output ? stderr : stdout,
+                        "\nOpen async chains at capture stop\n"
+                        "  State is a stop-time snapshot; it does not by "
+                        "itself prove a hung chain.\n");
+                heading = true;
+            }
+            result = export_open_async_chain(
+                output, &snapshot, &key, &invocation,
+                now_ns, true);
+            if (result > 0)
+                count++;
+        }
+    }
+    return count;
 }
 
 static void export_completed_chain(const struct stack_trace_event *event,

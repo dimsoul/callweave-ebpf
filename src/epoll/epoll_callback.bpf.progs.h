@@ -161,6 +161,7 @@ static __attribute__((noinline)) void cw_epoll_callback_match(
     }
     now = bpf_ktime_get_ns();
     frame->matched = 1;
+    candidate->item.flags |= CW_EPOLL_DISPATCH_CALLBACK_STARTED;
     frame->event.ready_ns = candidate->item.ready_ns;
     frame->event.start_ns = now;
     frame->event.delay_ns =
@@ -232,6 +233,9 @@ static __attribute__((noinline)) void cw_epoll_callback_match(
 SEC("uprobe")
 int trace_epoll_callback_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_epoll_process_identity identity;
     struct cw_epoll_callback_thread initial = {0};
     struct cw_epoll_callback_thread *thread;
@@ -390,6 +394,9 @@ static __attribute__((noinline)) void cw_epoll_finish_callback(
 SEC("uretprobe")
 int trace_epoll_callback_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_epoll_callback_thread *thread =
         bpf_map_lookup_elem(
@@ -423,6 +430,9 @@ int trace_epoll_callback_return(struct pt_regs *ctx)
 SEC("raw_tp/sched_process_exec")
 int trace_epoll_process_exec(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid;
     __u32 global_pid;
     __u32 global_tid;

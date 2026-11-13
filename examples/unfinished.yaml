@@ -1,0 +1,15 @@
+# Run with --exec ./test/trace_unfinished_test -- SCENARIO.
+target:
+  function: final_task
+hops:
+  - source: submit_task
+    source_arg: 1
+    target: worker_task
+    target_arg: 1
+  - source: worker_task
+    source_arg: 1
+    source_phase: exit
+    target: final_task
+    target_arg: 1
+filters:
+  duration: 2

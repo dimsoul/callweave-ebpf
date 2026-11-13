@@ -264,6 +264,28 @@ static int submit_demo_batch(struct test_ring *ring, int file_fd,
     return 0;
 }
 
+static int submit_pending_timeout(struct test_ring *ring)
+{
+    struct __kernel_timespec timeout = {.tv_sec = 30};
+    struct io_uring_sqe *sqe = &ring->sqes[0];
+
+    memset(sqe, 0, sizeof(*sqe));
+    sqe->opcode = IORING_OP_TIMEOUT;
+    sqe->fd = -1;
+    sqe->addr = (uint64_t)(uintptr_t)&timeout;
+    sqe->len = 1;
+    sqe->user_data = 0xc011ffff;
+    ring->sq_array[0] = 0;
+    __atomic_store_n(ring->sq_tail, 1, __ATOMIC_RELEASE);
+    if (syscall(__NR_io_uring_enter, ring->fd, 1, 0, 0, NULL, 0) != 1)
+        return -1;
+    puts("one 30-second TIMEOUT submitted; stop capture before the CQE");
+    fflush(stdout);
+    for (unsigned i = 0; i < 30 && !stopping; i++)
+        sleep(1);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     struct test_ring ring;
@@ -272,12 +294,13 @@ int main(int argc, char **argv)
     char temporary_path[] = "/tmp/callweave-io-uring-XXXXXX";
     char *end = NULL;
     int file_fd = -1;
+    bool pending = argc == 2 && !strcmp(argv[1], "--pending");
 
     if (argc > 2) {
-        fprintf(stderr, "usage: %s [REQUEST_COUNT]\n", argv[0]);
+        fprintf(stderr, "usage: %s [REQUEST_COUNT|--pending]\n", argv[0]);
         return 2;
     }
-    if (argc == 2) {
+    if (argc == 2 && !pending) {
         errno = 0;
         request_count = strtoull(argv[1], &end, 10);
         if (errno || !end || *end || !request_count) {
@@ -301,6 +324,13 @@ int main(int argc, char **argv)
     if (create_ring(&ring, 8)) {
         fprintf(stderr, "io_uring_setup failed: %s\n", strerror(errno));
         return 1;
+    }
+    if (pending) {
+        int result = submit_pending_timeout(&ring);
+        if (result)
+            perror("pending timeout");
+        destroy_ring(&ring);
+        return result ? 1 : 0;
     }
     file_fd = mkstemp(temporary_path);
     if (file_fd < 0 || unlink(temporary_path) ||

@@ -13,6 +13,7 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+#include "core/capture.bpf.h"
 
 #define MAX_STACK_DEPTH 128
 #define MAX_ASYNC_STACK_DEPTH 127
@@ -870,6 +871,9 @@ static __always_inline int record_async_source(
 SEC("uprobe")
 int trace_async_source(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 cookie;
     u64 key_value;
     u64 pid_tgid;
@@ -897,6 +901,9 @@ int trace_async_source(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_async_exit_source_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct async_exit_source_key map_key = {0};
     struct async_exit_source_state initial = {0};
     struct async_exit_source_state *state;
@@ -943,6 +950,9 @@ int trace_async_exit_source_entry(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_async_target(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct async_context_key context_key = {0};
     struct async_target_thread initial_thread = {0};
     struct async_target_thread *target_thread;
@@ -1123,6 +1133,9 @@ static __always_inline void arm_async_libuv_notification(
 SEC("uretprobe")
 int trace_async_exit_source_exit(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct async_exit_source_key map_key = {0};
     struct async_exit_source_state *state;
     u64 cookie;
@@ -1229,6 +1242,9 @@ cleanup:
 SEC("uprobe")
 int trace_async_libuv_notify_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     (void)ctx;
     record_async_libuv_notification(
         bpf_get_current_pid_tgid(), false);
@@ -1238,6 +1254,9 @@ int trace_async_libuv_notify_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_async_libuv_notify_exit(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     (void)ctx;
     record_async_libuv_notification(
         bpf_get_current_pid_tgid(), true);
@@ -1247,6 +1266,9 @@ int trace_async_libuv_notify_exit(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_async_target_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     u64 pid_tgid = bpf_get_current_pid_tgid();
 
     (void)ctx;
@@ -1765,6 +1787,9 @@ static __always_inline bool is_async_epoll_wait_syscall(s32 syscall_nr)
 SEC("raw_tp/sys_enter")
 int trace_sys_enter(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct pt_regs *registers = (struct pt_regs *)ctx->args[0];
     struct futex_wait_state wait = {0};
     struct futex_resource_key resource_key = {0};
@@ -1836,6 +1861,9 @@ int trace_sys_enter(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tp/sys_exit")
 int trace_sys_exit(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct futex_wait_state *active;
     struct futex_wait_state saved;
     struct futex_resource_key resource_key = {0};
@@ -1908,6 +1936,9 @@ int trace_sys_exit(struct bpf_raw_tracepoint_args *ctx)
 SEC("uprobe")
 int trace_function(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct stack_trace_event *event;
     struct thread_state initial_thread = {0};
     struct thread_state *thread;
@@ -1978,6 +2009,9 @@ int trace_function(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_function_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct stack_trace_event *event;
     struct invocation_key key = {0};
     struct invocation_state *invocation;
@@ -2094,6 +2128,9 @@ int trace_function_return(struct pt_regs *ctx)
 SEC("raw_tp/sched_switch")
 int trace_sched_switch(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct task_struct *prev = (struct task_struct *)ctx->args[1];
     struct task_struct *next = (struct task_struct *)ctx->args[2];
     struct thread_state *thread;
@@ -2223,12 +2260,18 @@ static __always_inline int record_task_wakeup(struct task_struct *task)
 SEC("raw_tp/sched_wakeup")
 int trace_sched_wakeup(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return record_task_wakeup((struct task_struct *)ctx->args[0]);
 }
 
 SEC("raw_tp/sched_waking")
 int trace_sched_waking(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return record_discovery_waker(ctx,
                                   (struct task_struct *)ctx->args[0]);
 }

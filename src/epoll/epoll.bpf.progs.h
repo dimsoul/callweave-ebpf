@@ -223,6 +223,9 @@ static __always_inline void cw_epoll_record_wait(
 SEC("raw_tp/sys_enter")
 int trace_epoll_sys_enter(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct pt_regs *registers = (struct pt_regs *)ctx->args[0];
     __s32 syscall_nr = (__s32)ctx->args[1];
     __u64 pid_tgid;
@@ -1239,6 +1242,9 @@ static __attribute__((noinline)) void cw_epoll_finish_dispatch_batch(
 SEC("raw_tp/sys_exit")
 int trace_epoll_sys_exit(struct bpf_raw_tracepoint_args *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_epoll_ctl_state *active_ctl;
     struct cw_epoll_wait_state *active_wait;

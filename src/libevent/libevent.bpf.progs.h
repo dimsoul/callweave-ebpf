@@ -166,6 +166,9 @@ static __always_inline void cw_libevent_store_definition(
 SEC("uprobe")
 int trace_libevent_new_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_definition_state state = {0};
     __u64 pid_tgid;
 
@@ -186,6 +189,9 @@ int trace_libevent_new_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libevent_new_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_definition_state *state;
     __u64 event_address;
@@ -205,6 +211,9 @@ int trace_libevent_new_return(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_libevent_assign_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_definition_state state = {0};
     __u64 pid_tgid;
 
@@ -226,6 +235,9 @@ int trace_libevent_assign_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libevent_assign_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_definition_state *state;
 
@@ -260,12 +272,18 @@ static __always_inline int cw_libevent_operation_enter(
 SEC("uprobe")
 int trace_libevent_add_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libevent_operation_enter(ctx, &libevent_add_states);
 }
 
 SEC("uretprobe")
 int trace_libevent_add_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_operation_state *state;
     struct cw_libevent_registration *registration;
@@ -301,12 +319,18 @@ done:
 SEC("uprobe")
 int trace_libevent_del_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libevent_operation_enter(ctx, &libevent_del_states);
 }
 
 SEC("uretprobe")
 int trace_libevent_del_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_operation_state *state;
     struct cw_libevent_registration *registration;
@@ -333,6 +357,9 @@ int trace_libevent_del_return(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_libevent_free_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_key key = {0};
     struct cw_libevent_counters *counters;
     __u64 pid_tgid;
@@ -413,6 +440,9 @@ static __attribute__((noinline)) void cw_libevent_emit_bufferevent_callbacks(
 SEC("uprobe")
 int trace_libevent_bufferevent_socket_new_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_bufferevent_new_state state = {0};
     __u64 pid_tgid;
 
@@ -430,6 +460,9 @@ int trace_libevent_bufferevent_socket_new_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libevent_bufferevent_socket_new_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_bufferevent_new_state *state;
     struct cw_libevent_bufferevent value = {0};
@@ -463,6 +496,9 @@ done:
 SEC("uprobe")
 int trace_libevent_bufferevent_setcb_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_key key = {0};
     struct cw_libevent_bufferevent *bufferevent;
     struct cw_libevent_counters *counters;
@@ -492,6 +528,9 @@ int trace_libevent_bufferevent_setcb_entry(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_libevent_bufferevent_setfd_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_bufferevent_fd_state state = {0};
     __u64 pid_tgid;
 
@@ -510,6 +549,9 @@ int trace_libevent_bufferevent_setfd_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libevent_bufferevent_setfd_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_bufferevent_fd_state *state;
     struct cw_libevent_bufferevent *bufferevent;
@@ -560,6 +602,9 @@ static __always_inline int cw_libevent_bufferevent_toggle_enter(
 SEC("uprobe")
 int trace_libevent_bufferevent_enable_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libevent_bufferevent_toggle_enter(
         ctx, &libevent_bufferevent_enable_states);
 }
@@ -567,6 +612,9 @@ int trace_libevent_bufferevent_enable_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libevent_bufferevent_enable_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_bufferevent_toggle_state *state;
     struct cw_libevent_bufferevent *bufferevent;
@@ -601,6 +649,9 @@ int trace_libevent_bufferevent_enable_return(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_libevent_bufferevent_disable_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     return cw_libevent_bufferevent_toggle_enter(
         ctx, &libevent_bufferevent_disable_states);
 }
@@ -608,6 +659,9 @@ int trace_libevent_bufferevent_disable_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libevent_bufferevent_disable_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_bufferevent_toggle_state *state;
     struct cw_libevent_bufferevent *bufferevent;
@@ -639,6 +693,9 @@ int trace_libevent_bufferevent_disable_return(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_libevent_bufferevent_free_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_key key = {0};
     struct cw_libevent_counters *counters;
     __u64 pid_tgid;
@@ -660,6 +717,9 @@ int trace_libevent_bufferevent_free_entry(struct pt_regs *ctx)
 SEC("uprobe")
 int trace_libevent_listener_new_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_listener_new_state state = {0};
     __u64 pid_tgid;
 
@@ -680,6 +740,9 @@ int trace_libevent_listener_new_entry(struct pt_regs *ctx)
 SEC("uretprobe")
 int trace_libevent_listener_new_return(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     struct cw_libevent_listener_new_state *state;
     struct cw_libevent_listener value = {0};
@@ -720,6 +783,9 @@ done:
 SEC("uprobe")
 int trace_libevent_listener_free_entry(struct pt_regs *ctx)
 {
+    if (cw_capture_is_stopped())
+        return 0;
+
     struct cw_libevent_key key = {0};
     struct cw_libevent_counters *counters;
     __u64 pid_tgid;

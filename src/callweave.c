@@ -232,49 +232,6 @@ static bool attach_optional_kprobe(struct bpf_program *program,
     return false;
 }
 
-static void detach_link(struct bpf_link **link)
-{
-    if (!link || !*link)
-        return;
-    bpf_link__destroy(*link);
-    *link = NULL;
-}
-
-static void detach_io_uring_links(struct callweave_bpf *skeleton)
-{
-    if (!skeleton)
-        return;
-    detach_link(&skeleton->links.trace_io_uring_submit_req);
-    detach_link(&skeleton->links.trace_io_uring_file_get);
-    detach_link(&skeleton->links.trace_io_uring_complete);
-    detach_link(&skeleton->links.trace_io_uring_create);
-    detach_link(&skeleton->links.trace_io_uring_register);
-    detach_link(&skeleton->links.trace_io_uring_defer);
-    detach_link(&skeleton->links.trace_io_uring_queue_async_work);
-    detach_link(&skeleton->links.trace_io_wq_submit_work);
-    detach_link(&skeleton->links.trace_io_uring_poll_arm);
-    detach_link(&skeleton->links.trace_io_uring_cqring_wait);
-    detach_link(&skeleton->links.trace_io_uring_cqe_overflow);
-    detach_link(&skeleton->links.trace_io_uring_req_failed);
-    detach_link(&skeleton->links.trace_io_uring_link);
-    detach_link(&skeleton->links.trace_io_uring_fail_link);
-    detach_link(&skeleton->links.trace_io_uring_callback);
-}
-
-static void detach_epoll_links(struct callweave_bpf *skeleton)
-{
-    if (!skeleton)
-        return;
-    detach_link(&skeleton->links.trace_epoll_sys_enter);
-    detach_link(&skeleton->links.trace_epoll_sys_exit);
-    detach_link(&skeleton->links.trace_epoll_wake_sys_enter);
-    detach_link(&skeleton->links.trace_epoll_wake_sys_exit);
-    detach_link(&skeleton->links.trace_epoll_signal_generate);
-    detach_link(&skeleton->links.trace_epoll_process_exec);
-    detach_link(&skeleton->links.trace_epoll_callback_entry);
-    detach_link(&skeleton->links.trace_epoll_callback_return);
-}
-
 static int attach_named_uprobe(struct bpf_program *program,
                                struct bpf_link **link,
                                const char *path, const char *function,
@@ -921,7 +878,13 @@ int main(int argc, char **argv)
         .wait_stack_map_fd = -1,
         .async_hop_stats_map_fd = -1,
         .async_worker_stats_map_fd = -1,
+        .async_contexts_map_fd = -1,
+        .active_lineages_map_fd = -1,
+        .async_target_invocations_map_fd = -1,
+        .final_lineages_map_fd = -1,
+        .invocation_states_map_fd = -1,
         .io_uring_stack_map_fd = -1,
+        .io_uring_requests_map_fd = -1,
         .io_uring_counters_map_fd = -1,
         .io_uring_aggregate_map_fd = -1,
         .io_uring_result_map_fd = -1,
@@ -929,6 +892,9 @@ int main(int argc, char **argv)
         .io_uring_failure_map_fd = -1,
         .io_uring_link_map_fd = -1,
         .epoll_stack_map_fd = -1,
+        .epoll_dispatch_candidates_map_fd = -1,
+        .epoll_callback_frames_map_fd = -1,
+        .epoll_dispatch_batches_map_fd = -1,
         .epoll_counters_map_fd = -1,
         .epoll_loop_stats_map_fd = -1,
         .epoll_resource_stats_map_fd = -1,
@@ -984,6 +950,7 @@ int main(int argc, char **argv)
     uint32_t epoll_callback_key_arg = 1;
     uint32_t epoll_callback_match = 0;
     uint64_t stop_time_ns = 0;
+    uint64_t snapshot_ns = 0;
     size_t async_hop_count = 0;
     size_t async_link_count = 0;
     pid_t target_pid = -1;
@@ -2619,8 +2586,19 @@ trace_target_ready:
         bpf_map__fd(skeleton->maps.async_hop_stats);
     output.async_worker_stats_map_fd =
         bpf_map__fd(skeleton->maps.async_worker_stats);
+    output.async_contexts_map_fd =
+        bpf_map__fd(skeleton->maps.async_contexts);
+    output.active_lineages_map_fd =
+        bpf_map__fd(skeleton->maps.active_lineages);
+    output.async_target_invocations_map_fd =
+        bpf_map__fd(skeleton->maps.async_target_invocations);
+    output.final_lineages_map_fd = bpf_map__fd(skeleton->maps.final_lineages);
+    output.invocation_states_map_fd =
+        bpf_map__fd(skeleton->maps.invocation_states);
     output.io_uring_stack_map_fd =
         bpf_map__fd(skeleton->maps.io_uring_stacks);
+    output.io_uring_requests_map_fd =
+        bpf_map__fd(skeleton->maps.io_uring_requests);
     output.io_uring_counters_map_fd =
         bpf_map__fd(skeleton->maps.io_uring_counters);
     output.io_uring_aggregate_map_fd =
@@ -2635,6 +2613,12 @@ trace_target_ready:
         bpf_map__fd(skeleton->maps.io_uring_links);
     output.epoll_stack_map_fd =
         bpf_map__fd(skeleton->maps.epoll_stacks);
+    output.epoll_dispatch_candidates_map_fd =
+        bpf_map__fd(skeleton->maps.epoll_dispatch_candidates);
+    output.epoll_callback_frames_map_fd =
+        bpf_map__fd(skeleton->maps.epoll_callback_frames);
+    output.epoll_dispatch_batches_map_fd =
+        bpf_map__fd(skeleton->maps.epoll_dispatch_batches);
     output.epoll_counters_map_fd =
         bpf_map__fd(skeleton->maps.epoll_counters);
     output.epoll_loop_stats_map_fd =
@@ -3432,35 +3416,70 @@ trace_target_ready:
             break;
         }
     }
-    if (ring_buffer &&
-        (output.io_uring_callback_name ||
-         output.epoll_callback_name) &&
-        cw_capture_should_finalize(&control)) {
-        int consume_error;
-
-        /*
-         * Stop producers before draining secondary callback ring buffers.
-         * A continuously running target can otherwise keep the callback
-         * buffer non-empty forever after --max-events or --duration fires.
-         */
-        if (output.io_uring_mode)
-            detach_io_uring_links(skeleton);
-        if (output.epoll_mode)
-            detach_epoll_links(skeleton);
-        consume_error = ring_buffer__consume(ring_buffer);
-
-        if (consume_error < 0 && !error)
-            error = consume_error;
-    }
-
 cleanup:
     cw_capture_drain_signals(&control);
-    stop_launched_target(&launched);
     finalize_outputs = cw_capture_should_finalize(&control);
-    if (output.io_uring_mode)
-        detach_io_uring_links(skeleton);
-    if (output.epoll_mode)
-        detach_epoll_links(skeleton);
+    if (skeleton && output.diagnostic_last_ns) {
+        uint32_t zero = 0, stopped = 1;
+
+        if (bpf_map_update_elem(bpf_map__fd(skeleton->maps.capture_stop),
+                                &zero, &stopped, BPF_ANY)) {
+            error = -errno;
+            fprintf(stderr, "cannot freeze BPF capture: %s\n", strerror(-error));
+            /* Detach first if the gate could not be closed. */
+        } else {
+            snapshot_ns = monotonic_time_ns();
+        }
+    }
+    /* Freeze every producer, including scheduler and dynamically attached
+     * runtime callbacks, before reading maps or terminating an --exec child.
+     * Keep registry metadata alive for symbol labels and final summaries. */
+    if (skeleton)
+        callweave_bpf__detach(skeleton);
+    cw_runtime_callback_registry_detach(&libuv_runtime.callback_registry);
+    cw_runtime_callback_registry_detach(&libevent_runtime.callback_registry);
+    while (libuv_runtime.api_link_count)
+        bpf_link__destroy(libuv_runtime.api_links[--libuv_runtime.api_link_count]);
+    while (libevent_runtime.api_link_count)
+        bpf_link__destroy(libevent_runtime.api_links[--libevent_runtime.api_link_count]);
+    while (async_link_count)
+        bpf_link__destroy(async_links[--async_link_count]);
+    if (finalize_outputs && output.diagnostic_last_ns) {
+        if (!snapshot_ns)
+            snapshot_ns = monotonic_time_ns();
+
+        /* JSON-only captures also export the open records. Do not buffer
+         * every completed runtime event when no HTML report is requested. */
+        if (output.json_stream && !output.runtime_report &&
+            (output.io_uring_mode || output.epoll_mode)) {
+            const char *mode = output.io_uring_mode ? "io_uring" :
+                output.libuv_mode ? "libuv" :
+                output.libevent_mode ? "libevent" : "epoll";
+
+            output.runtime_report = cw_runtime_report_create(mode);
+            if (!output.runtime_report) {
+                error = -ENOMEM;
+                output.export_failed = true;
+            }
+        }
+        if (ring_buffer && (output.io_uring_callback_name ||
+                            output.epoll_callback_name)) {
+            int consume_error = ring_buffer__consume(ring_buffer);
+
+            if (consume_error < 0 && !error)
+                error = consume_error;
+        }
+        if (output.show_async)
+            capture_open_async_chains(&output, snapshot_ns);
+        if (output.io_uring_mode)
+            cw_io_uring_capture_open_requests(&output, snapshot_ns);
+        if (output.epoll_mode)
+            cw_epoll_capture_open_dispatches(&output, snapshot_ns);
+        if (cw_runtime_report_write_open_json(output.runtime_report,
+                                              output.json_stream))
+            output.export_failed = true;
+    }
+    stop_launched_target(&launched);
     if (cw_capture_stopped_by_signal(&control) &&
         ((output.io_uring_mode && output.io_uring_top) ||
          (output.epoll_mode && output.epoll_top)))
@@ -3569,8 +3588,6 @@ cleanup:
     }
     if (output.export_failed && !error)
         error = -EIO;
-    while (async_link_count)
-        bpf_link__destroy(async_links[--async_link_count]);
     cw_libuv_destroy(&libuv_runtime);
     cw_libevent_destroy(&libevent_runtime);
     if (ring_buffer)

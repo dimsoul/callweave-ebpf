@@ -50,6 +50,7 @@ enum cw_epoll_dispatch_flags {
     CW_EPOLL_DISPATCH_ONESHOT_MISSING_REARM = 1U << 9,
     CW_EPOLL_DISPATCH_MSG_PEEK = 1U << 10,
     CW_EPOLL_DISPATCH_CALLBACK_COMPLETED = 1U << 11,
+    CW_EPOLL_DISPATCH_CALLBACK_STARTED = 1U << 12,
 };
 
 enum cw_epoll_wait_kind {
@@ -416,6 +417,48 @@ struct cw_epoll_instance_stats {
     __u64 active_waiters;
     __u64 peak_waiters;
     __u64 exclusive_resources;
+};
+
+struct cw_epoll_dispatch_key {
+    __u64 pid_tgid;
+    __s32 fd;
+    __u32 reserved;
+};
+
+struct cw_epoll_dispatch_candidate {
+    struct cw_epoll_dispatch_item item;
+    __u64 last_requested_bytes;
+    __u64 oneshot_rearms_at_ready;
+};
+
+struct cw_epoll_dispatch_batch {
+    __u64 ready_ns;
+    __u64 offcpu_start_ns;
+    __u64 wakeup_ns;
+    __u64 offcpu_ns;
+    __u64 blocked_ns;
+    __u64 runqueue_ns;
+    __u32 pid;
+    __u32 tid;
+    __u32 global_pid;
+    __u32 global_tid;
+    __s32 epoll_fd;
+    __u32 epoll_generation;
+    __u32 count;
+    char comm[CW_EPOLL_COMM_LEN];
+    __s32 fds[CW_EPOLL_MAX_READY];
+};
+
+struct cw_epoll_callback_key {
+    __u64 pid_tgid;
+    __u32 depth;
+    __u32 reserved;
+};
+
+struct cw_epoll_callback_frame {
+    struct cw_epoll_callback_event event;
+    __u32 matched;
+    __u32 reserved;
 };
 
 #endif

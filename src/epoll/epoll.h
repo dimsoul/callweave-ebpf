@@ -23,6 +23,8 @@ void cw_epoll_print_callback_futex(
     uint64_t waits, uint64_t total_wait_ns,
     const struct output_options *output, const char *indent);
 void cw_epoll_seed_existing(struct output_options *output);
+size_t cw_epoll_capture_open_dispatches(
+    struct output_options *output, uint64_t now_ns);
 bool cw_epoll_seed_runtime_fd(
     struct output_options *output, uint32_t pid, int fd);
 bool cw_epoll_print_summary(struct output_options *output);

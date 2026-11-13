@@ -30,35 +30,6 @@ struct cw_epoll_ctl_state {
     __u32 events;
 };
 
-struct cw_epoll_dispatch_key {
-    __u64 pid_tgid;
-    __s32 fd;
-    __u32 reserved;
-};
-
-struct cw_epoll_dispatch_candidate {
-    struct cw_epoll_dispatch_item item;
-    __u64 last_requested_bytes;
-    __u64 oneshot_rearms_at_ready;
-};
-
-struct cw_epoll_dispatch_batch {
-    __u64 ready_ns;
-    __u64 offcpu_start_ns;
-    __u64 wakeup_ns;
-    __u64 offcpu_ns;
-    __u64 blocked_ns;
-    __u64 runqueue_ns;
-    __u32 pid;
-    __u32 tid;
-    __u32 global_pid;
-    __u32 global_tid;
-    __s32 epoll_fd;
-    __u32 epoll_generation;
-    __u32 count;
-    char comm[CW_EPOLL_COMM_LEN];
-    __s32 fds[CW_EPOLL_MAX_READY];
-};
 
 struct cw_epoll_io_state {
     struct cw_epoll_dispatch_key key;
@@ -70,17 +41,6 @@ struct cw_epoll_io_state {
     __u32 reserved;
 };
 
-struct cw_epoll_callback_key {
-    __u64 pid_tgid;
-    __u32 depth;
-    __u32 reserved;
-};
-
-struct cw_epoll_callback_frame {
-    struct cw_epoll_callback_event event;
-    __u32 matched;
-    __u32 reserved;
-};
 
 struct cw_epoll_callback_thread {
     __u32 depth;

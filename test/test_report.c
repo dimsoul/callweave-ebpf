@@ -62,6 +62,9 @@ static int verify_async_report(const char *path)
         "function renderSequence",
         "\"source\":\"submit_decode_task\"",
         "\"target\":\"persist_result\"",
+        "Open at capture stop",
+        "\"status\":\"open_at_stop\"",
+        "\"state\":1",
     };
 
     return verify_report_markers(
@@ -77,6 +80,9 @@ static int write_runtime_report(const char *path)
         "\"target\":\"CQE result=64\"",
         "\"target\":\"io_uring_callback (process_io_completion)\"",
         "READ user_data=0xc011 → callback",
+        "\"status\":\"open_at_stop\"",
+        "SQE submitted; final CQE not observed",
+        "WRITE user_data=0xc013 · final CQE missing",
     };
     struct cw_runtime_report *report =
         cw_runtime_report_create("io_uring");
@@ -136,6 +142,17 @@ static int write_runtime_report(const char *path)
         .opcode = 22,
         .comm = "api-loop",
     };
+    struct io_uring_request_state open_request = {
+        .submit_ns = 1785811426800000000ULL,
+        .user_data = 0xc013,
+        .pid = 42000,
+        .tid = 42001,
+        .global_pid = 42000,
+        .global_tid = 42001,
+        .fd = 4,
+        .opcode = 23,
+        .comm = "api-main",
+    };
     FILE *stream;
     int result = -1;
 
@@ -146,7 +163,10 @@ static int write_runtime_report(const char *path)
         cw_runtime_report_capture_io_uring(
             report, &timeout, "TIMEOUT") ||
         cw_runtime_report_capture_io_uring_callback(
-            report, &callback, "READ", "process_io_completion", true))
+            report, &callback, "READ", "process_io_completion", true) ||
+        cw_runtime_report_capture_open_io_uring(
+            report, 0xdef, &open_request,
+            1785811426820000000ULL, "WRITE"))
         goto out;
     stream = fopen(path, "wb");
     if (!stream)
@@ -484,6 +504,27 @@ int main(int argc, char **argv)
          .work_total_ns = 1310000000, .futex_waits = 17,
          .worker_count = 1, .busiest_worker_tid = 42031},
     };
+    struct cw_report_chain open_chain = {
+        .name = "target entry not observed",
+        .timestamp_ms = 1785811427000ULL,
+        .pid = 42000,
+        .tid = 42001,
+        .comm = "api-main",
+        .duration_ns = 250000000,
+        .open_age_ns = 250000000,
+        .state = CW_REPORT_OPEN_ASYNC_TARGET,
+        .hop_count = 1,
+        .hops = {{
+            .index = 0,
+            .pid = 42000,
+            .tid = 42001,
+            .comm = "api-main",
+            .source = "submit_stalled_task",
+            .target = "stalled_worker",
+            .key = 0xb001,
+            .queue_ns = 250000000,
+        }},
+    };
     FILE *stream;
     bool first = true;
 
@@ -494,6 +535,7 @@ int main(int argc, char **argv)
     }
     if (cw_html_report_begin(stream) ||
         cw_html_report_write(stream, &chain, &first) ||
+        cw_html_report_write(stream, &open_chain, &first) ||
         cw_html_report_end(stream, diagnostics,
                            sizeof(diagnostics) / sizeof(diagnostics[0])) ||
         fclose(stream)) {

@@ -14,6 +14,17 @@ enum cw_report_work_kind {
     CW_REPORT_WORK_SCHEDULER = 0,
     CW_REPORT_WORK_IN_FLIGHT,
     CW_REPORT_WORK_IO,
+    CW_REPORT_WORK_ELAPSED,
+};
+
+enum cw_report_state {
+    CW_REPORT_COMPLETE = 0,
+    CW_REPORT_OPEN_ASYNC_TARGET,
+    CW_REPORT_OPEN_ASYNC_RETURN,
+    CW_REPORT_OPEN_IO_URING_CQE,
+    CW_REPORT_OPEN_EPOLL_CALLBACK,
+    CW_REPORT_OPEN_EPOLL_RETURN,
+    CW_REPORT_OPEN_EPOLL_IO,
 };
 
 struct cw_report_hop {
@@ -61,6 +72,9 @@ struct cw_report_chain {
     uint64_t offcpu_ns;
     uint64_t blocked_ns;
     uint64_t runqueue_ns;
+    uint64_t open_age_ns;
+    uint32_t state;
+    bool global_ids;
     uint32_t truncated;
     uint32_t hop_count;
     struct cw_report_hop hops[CW_REPORT_MAX_HOPS];
