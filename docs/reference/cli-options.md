@@ -80,3 +80,8 @@ See [io_uring](../features/io-uring.md), [epoll](../features/epoll.md), [libuv](
 - `--output PATH`: write JSON Lines to a file.
 - `--report PATH`: write a self-contained HTML report for async, io_uring,
   epoll, libuv, or libevent tracing.
+- `--blame`: analyze observed same-thread callback execution overlapping
+  other ready callbacks' dispatch waits. Requires `--libuv`, `--libevent`, or
+  standalone `--epoll --epoll-callback FUNCTION`. Adds a terminal summary,
+  `callback_blame` JSON record, and HTML Blame view. Collects matched callback
+  returns independently of detail thresholds; see [coverage and limits](../features/callback-blame.md).

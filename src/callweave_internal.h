@@ -68,6 +68,7 @@ struct map_list {
 };
 
 struct cw_runtime_report;
+struct cw_callback_blame;
 struct cw_runtime_callback_registry;
 
 enum cw_epoll_output_mode {
@@ -146,6 +147,7 @@ struct output_options {
     FILE *json_stream;
     FILE *report_stream;
     struct cw_runtime_report *runtime_report;
+    struct cw_callback_blame *callback_blame;
     bool report_first;
     bool export_failed;
     bool io_uring_mode;

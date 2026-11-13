@@ -17,6 +17,7 @@
 - [Function tracing and scheduler attribution](features/function-tracing.md)
 - [Asynchronous call-chain tracing](features/async-call-chain.md)
 - [Queue and thread-pool diagnostics](features/queue-diagnostics.md)
+- [Callback blame](features/callback-blame.md): connect an event-loop occupier to waiting callbacks.
 - [epoll event-loop diagnostics](features/epoll.md)
 - [io_uring request diagnostics](features/io-uring.md)
 

@@ -114,12 +114,21 @@ jobs:
             exit 1
           fi
 
+      - name: Test cancellation and NDEBUG fixtures
+        run: |
+          python3 test/test_output_stream.py
+          python3 test/test_callback_blame_ndebug.py
+
       - name: Run userspace smoke tests
         run: |
           set -o pipefail
           smoke_log="$RUNNER_TEMP/callweave-smoke-tests.log"
           if ! {
             ./test/trace_report_test "$RUNNER_TEMP/callweave-report.html"
+            ./test/trace_blame_unit "$RUNNER_TEMP/callweave-blame.html"
+            timeout 10s ./test/trace_blame_epoll
+            timeout 10s ./test/trace_blame_libuv
+            timeout 10s ./test/trace_blame_libevent
             timeout 15s ./test/trace_epoll_test 4
             timeout 15s ./test/trace_libuv_test 1
             timeout 15s ./test/trace_libevent_test \

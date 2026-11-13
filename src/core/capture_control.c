@@ -33,6 +33,9 @@ int cw_capture_control_init(struct cw_capture_control *control)
     sigemptyset(&signals);
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGTERM);
+    /* A closed output pipe is an I/O error, not asynchronous process death.
+     * Drain SIGPIPE through the same descriptor; children restore the old mask. */
+    sigaddset(&signals, SIGPIPE);
     if (sigprocmask(SIG_BLOCK, &signals,
                     &control->previous_signal_mask)) {
         return -errno;
@@ -52,6 +55,7 @@ int cw_capture_control_init(struct cw_capture_control *control)
 void cw_capture_control_destroy(struct cw_capture_control *control)
 {
     if (control->signal_fd >= 0) {
+        cw_capture_drain_signals(control);
         close(control->signal_fd);
         control->signal_fd = -1;
     }

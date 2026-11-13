@@ -23,8 +23,9 @@ directory, so the reports stay beside the command you ran instead of under
 The report contains:
 
 - aggregate chain count, average, P95, and maximum latency;
-- four switchable views: a time-scaled cross-thread sequence, the existing
-  causal waterfall, detailed diagnostics/tables, and unfinished operations;
+- five switchable views: a time-scaled cross-thread sequence, the existing
+  causal waterfall, detailed diagnostics/tables, unfinished operations, and
+  capture-wide callback blame (enabled with `--blame`);
 - a selectable causal waterfall whose rows preserve handoff order;
 - queue, on-CPU, blocked, run-queue, and preempted/unknown composition;
 - a per-hop comparison chart and raw correlation-key table;
@@ -33,6 +34,29 @@ The report contains:
   tasks, peak concurrency, averages, worker count, and a deterministic
   bottleneck assessment;
 - exact per-hop latency distributions calculated from completed chains.
+
+## Stopping blocked output
+
+The first Ctrl+C requests capture stop and normal finalization. Another Ctrl+C
+forces cancellation; if finalization already began (for example, after target
+exit or `--duration`), the next Ctrl+C cancels it. Cancellation also wakes output
+waiting on a full pipe, FIFO, terminal, or socket, including JSON/HTML export.
+Normal backpressure waits for the consumer without discarding bytes. A closed
+pipe is reported as an output error rather than killing the tracer with SIGPIPE.
+
+Forced cancellation can leave incomplete JSON lines or HTML; rerun to obtain a
+complete report. An output FIFO needs an already-open reader, otherwise opening
+it fails promptly. Ordinary filesystem writes still follow kernel I/O semantics:
+this does not promise interruption of uninterruptible disk or filesystem I/O.
+
+## Callback blame
+
+With `--blame`, epoll/libuv/libevent callback captures include an independent
+**Blame** view and a final `callback_blame` JSON record. Unlike Sequence, this
+view compares multiple callback invocations from the capture to identify
+same-thread execution overlapping another callback's ready-to-entry wait.
+It retains nanosecond boundaries, displays named victims, and keeps missing
+evidence unexplained. See [scope, formulas, limits, and testing](../features/callback-blame.md).
 
 ## Unfinished operations at capture stop
 

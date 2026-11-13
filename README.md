@@ -80,6 +80,7 @@ Callweave is designed to answer questions such as:
 - Which epoll-ready FD or io_uring request led to the slow work?
 - Did a libuv or libevent callback actually run, or is only a weaker fallback correlation available?
 - Which futex blocked a slow event-loop callback, and which thread woke it?
+- Which callback occupied the event loop while other ready callbacks waited?
 
 ## Real problem cases
 
@@ -292,6 +293,12 @@ target entry→missing return, SQE→missing final CQE, or ready→missing callb
 The HTML **Unfinished** view shows the last stage and age at stop; `OPEN` is
 stop-time evidence, not by itself a hang verdict. See
 [JSON and HTML output](docs/output/reports.md).
+
+Add `--blame` with `--libevent`, `--libuv`, or an explicit epoll callback probe
+to see **which callback delayed other ready callbacks on the same thread**.
+The capture-wide **Blame** tab connects blocker invocations to affected
+callbacks, showing observed wait overlap and unexplained time. See the
+[callback blame guide and slow/fast control tests](docs/features/callback-blame.md).
 
 ### Multi-hop asynchronous chain
 

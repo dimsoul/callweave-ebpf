@@ -12,6 +12,7 @@ struct cw_epoll_callback_event;
 struct cw_epoll_dispatch_event;
 struct cw_epoll_event;
 struct cw_runtime_report;
+struct cw_callback_blame;
 struct io_uring_callback_event;
 struct io_uring_event;
 struct io_uring_request_state;
@@ -58,5 +59,8 @@ int cw_runtime_report_write_open_json(
 
 int cw_runtime_report_write(
     struct cw_runtime_report *report, FILE *stream);
+int cw_runtime_report_write_blame(
+    struct cw_runtime_report *report, FILE *stream,
+    const struct cw_callback_blame *blame);
 
 #endif

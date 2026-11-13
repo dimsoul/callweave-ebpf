@@ -10,6 +10,7 @@
 #include <bpf/bpf.h>
 
 #include "callweave_internal.h"
+#include "analysis/callback_blame.h"
 #include "core/fd_resources.h"
 #include "epoll/epoll.h"
 #include "epoll/epoll_internal.h"
@@ -1283,7 +1284,23 @@ int cw_epoll_handle_callback_event(
             output->runtime_callbacks, event->callback_address,
             callback_label, sizeof(callback_label)))
         callback_name = callback_label;
+    if (output->callback_blame) {
+        struct cw_blame_callback sample = {
+            .ready_ns = event->ready_ns,
+            .start_ns = event->start_ns,
+            .end_ns = event->timestamp_ns,
+            .pid = event->pid, .tid = event->tid,
+            .global_pid = event->global_pid, .global_tid = event->global_tid,
+            .address = event->callback_address,
+            .key = event->callback_key, .fd = event->fd,
+        };
+
+        snprintf(sample.name, sizeof(sample.name), "%s",
+                 callback_name ? callback_name : "application_callback");
+        cw_callback_blame_add(output->callback_blame, &sample);
+    }
     if (output->runtime_report &&
+        (!output->callback_blame || event->duration_ns >= output->epoll_min_callback_ns) &&
         cw_runtime_report_capture_epoll_callback(
             output->runtime_report, event,
             callback_name)) {
@@ -1293,7 +1310,8 @@ int cw_epoll_handle_callback_event(
         cw_capture_request_stop(output->control, CW_STOP_OUTPUT_ERROR);
         return 0;
     }
-    if (output->epoll_output_mode == CW_EPOLL_OUTPUT_SUMMARY)
+    if (output->epoll_output_mode == CW_EPOLL_OUTPUT_SUMMARY ||
+        event->duration_ns < output->epoll_min_callback_ns)
         return 0;
     if (output->json_output) {
         if (write_callback_json(output, event)) {

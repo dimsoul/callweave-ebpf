@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "report.h"
+#include "analysis/callback_blame.h"
+#include "analysis/blame_view.h"
 
 #include <inttypes.h>
 
@@ -320,11 +322,16 @@ int cw_html_report_begin_mode(FILE *stream, const char *mode)
         "stroke:#0b1222;stroke-width:2}.status-pill{display:inline-block;padding:2px 8px;"
         "border-radius:999px;font-size:11px;font-weight:700}.status-open{color:#fecdd3;"
         "background:#fb718522;border:1px solid #fb718566}.waterfall-legend{justify-content:flex-end}"
+        ".blame-graph{display:grid;grid-template-columns:minmax(220px,1fr) minmax(300px,2fr);gap:40px;margin-top:24px;align-items:start}"
+        ".blame-source,.blame-victim{padding:18px;border:1px solid var(--line);border-radius:10px;background:#0b1222;overflow-wrap:anywhere}"
+        ".blame-source{border-color:#f59e0b88}.blame-graph h3{margin:4px 0;font-size:14px}.blame-graph p{font-size:12px}"
+        ".blame-victim{position:relative;margin-bottom:12px}.blame-arrow{position:absolute;left:-30px;top:22px;color:var(--queue);font-size:22px}"
+        ".blame-track{height:8px;background:#27324a;border-radius:4px;overflow:hidden}.blame-fill{height:100%;background:var(--queue)}"
         "footer{color:var(--muted);"
         "text-align:center;padding:12px}@media(max-width:800px){main{padding:18px}"
         ".cards{grid-template-columns:repeat(2,1fr)}.row{grid-template-columns:1fr}"
         ".axis{margin-left:0}.field{min-width:100%}.view-tabs{width:100%}"
-        ".view-tab{flex:1;padding-inline:8px}.panel{padding:15px}}\n"
+        ".view-tab{flex:1;padding-inline:8px}.panel{padding:15px}.blame-graph{grid-template-columns:1fr}.blame-arrow{display:none}}\n"
         "</style></head><body><main>\n"
         "<div class=\"eyebrow\">eBPF causal tracing</div>\n"
         "<h1 id=\"reportTitle\">callweave async latency report</h1>\n"
@@ -352,6 +359,8 @@ int cw_html_report_begin_mode(FILE *stream, const char *mode)
         "aria-selected=\"false\" aria-controls=\"details-view\" tabindex=\"-1\">Details</button>"
         "<button class=\"view-tab\" id=\"tab-unfinished\" type=\"button\" role=\"tab\" "
         "aria-selected=\"false\" aria-controls=\"unfinished-view\" tabindex=\"-1\">Unfinished</button>"
+        "<button class=\"view-tab\" id=\"tab-blame\" type=\"button\" role=\"tab\" "
+        "aria-selected=\"false\" aria-controls=\"blame-view\" tabindex=\"-1\">Blame</button>"
         "</nav>\n"
         "<div id=\"sequence-view\" role=\"tabpanel\" aria-labelledby=\"tab-sequence\">"
         "<section class=\"panel\"><div class=\"panel-head\"><div><h2 id=\"sequenceTitle\">Cross-thread "
@@ -407,6 +416,11 @@ int cw_html_report_begin_mode(FILE *stream, const char *mode)
         "<table><thead><tr><th>Status</th><th>Operation</th><th>Last observed stage</th>"
         "<th>Age at stop</th><th>Thread</th><th>Key</th></tr></thead>"
         "<tbody id=\"unfinished\"></tbody></table></div></section></div>\n"
+        "<div id=\"blame-view\" role=\"tabpanel\" aria-labelledby=\"tab-blame\" hidden>"
+        "<section class=\"panel\"><h2>Who occupied the event loop?</h2>"
+        "<p>Observed same-thread execution overlapping another callback's ready-to-entry wait. "
+        "This identifies a dispatch blocker, not why that blocker was slow.</p>"
+        "<div id=\"blame-content\"></div></section></div>"
         "<footer>Generated locally by callweave. No external scripts or network "
         "requests.</footer></main>\n"
         "<script>const reportMode=";
@@ -437,6 +451,13 @@ int cw_html_report_write(FILE *stream, const struct cw_report_chain *chain,
 int cw_html_report_end(FILE *stream,
                        const struct cw_queue_diagnostic *diagnostics,
                        size_t count)
+{
+    return cw_html_report_end_blame(stream, diagnostics, count, NULL);
+}
+
+int cw_html_report_end_blame(FILE *stream,
+                            const struct cw_queue_diagnostic *diagnostics,
+                            size_t count, const struct cw_callback_blame *blame)
 {
     static const char footer[] =
         ";\n"
@@ -984,7 +1005,8 @@ int cw_html_report_end(FILE *stream,
         "$('sequenceNote').textContent=reportMode==='libevent'?"
         "'Violet shows time before the callback: producer-to-ready latency plus ready-to-callback dispatch. Blue shows execution inside the named callback. Only observed threads receive lanes.':"
         "'Only observed threads receive lanes. epoll waiting, readiness-to-function dispatch, and callback or I/O execution are vertical phases on the event-loop thread; a producer lane appears only for a real cross-thread wake.'}"
-        "$('asyncDiagnostics').hidden=true}initTabs();renderDiagnostics();renderLatencyStats();renderUnfinished();if(!chains.length){$('chain').innerHTML='<option>No "
+        "$('asyncDiagnostics').hidden=true}initTabs();renderDiagnostics();renderLatencyStats();renderUnfinished();renderBlame();if(!chains.length){"
+        "$('count').textContent='0';$('openCount').textContent='0';['average','p95','maximum'].forEach(id=>$(id).textContent='n/a');$('chain').innerHTML='<option>No "
         "captured operations</option>';['timeline','breakdown'].forEach(id=>"
         "$(id).innerHTML='<div class=\"empty\">No matching chain was captured."
         "</div>');$('sequence').innerHTML='<div class=\"empty\">No matching chain was captured.</div>';return}"
@@ -1015,7 +1037,10 @@ int cw_html_report_end(FILE *stream,
         if (write_queue_diagnostic(stream, &diagnostics[index]))
             return -1;
     }
-    if (fputs("]}", stream) == EOF)
+    if (fputs("]};\nconst blameReport=", stream) == EOF ||
+        cw_callback_blame_write_json(stream, blame) ||
+        fputs(";\n", stream) == EOF ||
+        fputs(cw_blame_view_script, stream) == EOF)
         return -1;
     return fputs(footer, stream) == EOF ? -1 : 0;
 }

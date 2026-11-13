@@ -34,6 +34,7 @@
 #include <bpf/libbpf.h>
 
 #include "core/core_config.h"
+#include "core/output_stream.h"
 #include "async/async_config.h"
 #include "epoll/epoll_config.h"
 #include "io_uring/io_uring_config.h"
@@ -47,6 +48,7 @@
 #include "libevent/libevent.h"
 #include "libuv/libuv.h"
 #include "report.h"
+#include "analysis/callback_blame.h"
 #include "runtime_report.h"
 #include "symbols.h"
 
@@ -316,6 +318,7 @@ static void usage(FILE *stream, const char *program)
             "      --format FORMAT        text or json (default text)\n"
             "      --output PATH          write JSON Lines to PATH\n"
             "      --report PATH          write a self-contained HTML report\n"
+            "      --blame                analyze same-thread callback blocking (epoll/libuv/libevent)\n"
             "      --io-uring             trace io_uring submission-to-CQE "
             "latency\n"
             "      --min-io-latency-us US only emit io_uring requests at "
@@ -760,6 +763,7 @@ enum long_option_id {
     OPT_FORMAT,
     OPT_OUTPUT,
     OPT_REPORT,
+    OPT_BLAME,
     OPT_IO_URING,
     OPT_MIN_IO_LATENCY_US,
     OPT_IO_ERRORS_ONLY,
@@ -822,6 +826,7 @@ int main(int argc, char **argv)
         {"format", required_argument, NULL, OPT_FORMAT},
         {"output", required_argument, NULL, OPT_OUTPUT},
         {"report", required_argument, NULL, OPT_REPORT},
+        {"blame", no_argument, NULL, OPT_BLAME},
         {"io-uring", no_argument, NULL, OPT_IO_URING},
         {"min-io-latency-us", required_argument, NULL,
          OPT_MIN_IO_LATENCY_US},
@@ -871,6 +876,7 @@ int main(int argc, char **argv)
     };
     struct cw_capture_control control =
         CW_CAPTURE_CONTROL_INITIALIZER;
+    struct cw_output_console console = {0};
     struct output_options output = {
         .control = &control,
         .async_stack_map_fd = -1,
@@ -960,6 +966,7 @@ int main(int argc, char **argv)
     };
     char **exec_argv = NULL;
     bool async_option_seen = false;
+    bool blame_enabled = false;
     bool io_callback_option_seen = false;
     bool epoll_callback_option_seen = false;
     bool epoll_callback_selector_seen = false;
@@ -1193,6 +1200,9 @@ int main(int argc, char **argv)
             break;
         case OPT_REPORT:
             report_path = optarg;
+            break;
+        case OPT_BLAME:
+            blame_enabled = true;
             break;
         case OPT_IO_URING:
             output.io_uring_mode = true;
@@ -1430,6 +1440,20 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     output.json_output = json_output;
+    if (blame_enabled && (!output.epoll_mode || output.show_async ||
+        (!epoll_callback_name && !output.libuv_mode && !output.libevent_mode))) {
+        fprintf(stderr, "--blame requires --libuv, --libevent, or standalone "
+                        "--epoll with --epoll-callback\n");
+        error = 2;
+        goto cleanup;
+    }
+    if (blame_enabled) {
+        output.callback_blame = cw_callback_blame_create();
+        if (!output.callback_blame) {
+            error = -ENOMEM;
+            goto cleanup;
+        }
+    }
     if (epoll_output_option_seen &&
         epoll_threshold_option_seen) {
         fprintf(
@@ -2137,6 +2161,10 @@ trace_target_ready:
         goto cleanup;
     }
 
+    error = cw_output_console_init(&console, &control);
+    if (error)
+        goto cleanup;
+
     skeleton = callweave_bpf__open();
     if (!skeleton) {
         fprintf(stderr, "failed to open BPF skeleton\n");
@@ -2177,7 +2205,7 @@ trace_target_ready:
     skeleton->rodata->cw_epoll_cfg.min_dispatch_ns =
         output.epoll_min_dispatch_ns;
     skeleton->rodata->cw_epoll_cfg.min_callback_ns =
-        output.epoll_min_callback_ns;
+        blame_enabled ? 0 : output.epoll_min_callback_ns;
     skeleton->rodata->cw_epoll_cfg.wait_syscall_nr = -1;
     skeleton->rodata->cw_epoll_cfg.pwait_syscall_nr = -1;
     skeleton->rodata->cw_epoll_cfg.pwait2_syscall_nr = -1;
@@ -3046,7 +3074,7 @@ trace_target_ready:
 
     if (json_output) {
         if (output_path) {
-            output.json_stream = fopen(output_path, "w");
+            output.json_stream = cw_output_open(output_path, &control);
             if (!output.json_stream) {
                 error = -errno;
                 fprintf(stderr, "cannot create JSON output %s: %s\n",
@@ -3058,7 +3086,7 @@ trace_target_ready:
         }
     }
     if (report_path) {
-        FILE *report_stream = fopen(report_path, "w");
+        FILE *report_stream = cw_output_open(report_path, &control);
 
         if (!report_stream) {
             error = -errno;
@@ -3514,13 +3542,31 @@ cleanup:
             output.libevent_fallback_tokens,
             output.json_output ? stderr : stdout);
     finalize_outputs = !cw_capture_cancelled(&control);
+    if (finalize_outputs && output.callback_blame && output.diagnostic_last_ns) {
+        struct cw_epoll_counters counters = {0};
+        uint32_t zero = 0;
+
+        if (!bpf_map_lookup_elem(output.epoll_counters_map_fd, &zero, &counters)) {
+            output.callback_blame->kernel_counters_available = true;
+            output.callback_blame->transport_dropped = counters.callback_dropped;
+            output.callback_blame->unmatched = counters.callback_unmatched;
+            output.callback_blame->depth_overflow = counters.callback_overflow;
+        }
+        cw_callback_blame_analyze(output.callback_blame);
+        cw_callback_blame_print(output.json_output ? stderr : stdout,
+                                output.callback_blame);
+        if (output.json_stream &&
+            (cw_callback_blame_write_json(output.json_stream, output.callback_blame) ||
+             fputc('\n', output.json_stream) == EOF))
+            output.export_failed = true;
+    }
     if (output.report_stream) {
         if (finalize_outputs) {
             int report_error;
 
             if (output.runtime_report) {
-                report_error = cw_runtime_report_write(
-                    output.runtime_report, output.report_stream);
+                report_error = cw_runtime_report_write_blame(
+                    output.runtime_report, output.report_stream, output.callback_blame);
             } else {
                 struct cw_queue_diagnostic diagnostics[MAX_ASYNC_HOPS];
                 struct async_hop_stats raw[MAX_ASYNC_HOPS];
@@ -3543,6 +3589,7 @@ cleanup:
             error = -errno;
     }
     cw_runtime_report_destroy(output.runtime_report);
+    cw_callback_blame_destroy(output.callback_blame);
     if (output.json_stream) {
         finalize_outputs = !cw_capture_cancelled(&control);
         if (output.io_uring_mode && finalize_outputs) {
@@ -3596,6 +3643,8 @@ cleanup:
         callweave_bpf__destroy(skeleton);
     if (output.target_pidfd >= 0)
         close(output.target_pidfd);
+    if (cw_output_console_destroy(&console) && !error)
+        error = -(errno ? errno : EIO);
     cw_capture_control_destroy(&control);
     if (output.target_maps) {
         map_list_free(output.target_maps);

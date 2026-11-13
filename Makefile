@@ -38,14 +38,14 @@ LIBUV_CFLAGS := $(shell $(PKG_CONFIG) --cflags libuv 2>/dev/null)
 LIBUV_LIBS := $(shell $(PKG_CONFIG) --libs libuv 2>/dev/null)
 ifneq ($(strip $(LIBUV_LIBS)),)
 LIBUV_DEFAULT_TARGETS = $(LIBUV_TEST_BINARY) $(LIBUV_WORK_TEST_BINARY) \
-	$(LIBUV_THREADPOOL_TEST_BINARY)
+	$(LIBUV_THREADPOOL_TEST_BINARY) test/trace_blame_libuv
 endif
 
 LIBEVENT_CFLAGS := $(shell $(PKG_CONFIG) --cflags libevent 2>/dev/null)
 LIBEVENT_LIBS := $(shell $(PKG_CONFIG) --libs libevent 2>/dev/null)
 ifneq ($(strip $(LIBEVENT_LIBS)),)
 LIBEVENT_DEFAULT_TARGETS = $(LIBEVENT_TEST_BINARY) \
-	$(LIBEVENT_BLOCKING_ACCEPT_TEST_BINARY)
+	$(LIBEVENT_BLOCKING_ACCEPT_TEST_BINARY) test/trace_blame_libevent
 endif
 
 CFLAGS ?= -O2 -g
@@ -81,6 +81,7 @@ all: $(BINARY) $(TEST_BINARY) $(ASYNC_TEST_BINARY) \
 	$(THREAD_POOL_TEST_BINARY) $(COMPLEX_ASYNC_TEST_BINARY) \
 	$(LOCK_TEST_BINARY) $(IO_URING_TEST_BINARY) $(EPOLL_TEST_BINARY) \
 	$(REPORT_TEST_BINARY) $(UNFINISHED_TEST_BINARY) \
+	test/trace_blame_epoll test/trace_blame_unit test/trace_output_test \
 	$(LIBUV_DEFAULT_TARGETS) $(LIBEVENT_DEFAULT_TARGETS)
 
 $(VMLINUX_HEADER):
@@ -112,6 +113,9 @@ $(SKELETON_HEADER): $(BPF_OBJECT)
 	$(BPFTOOL) gen skeleton $< > $@
 
 $(BINARY): src/callweave.c src/core/capture_control.c \
+		src/core/output_stream.c src/core/output_stream.h \
+		src/analysis/callback_blame.c src/analysis/callback_blame.h \
+		src/analysis/blame_view.h \
 		src/core/fd_resources.c \
 		src/async/async_output.c src/config.c \
 		src/epoll/epoll.c src/epoll/epoll_report.c \
@@ -140,6 +144,7 @@ $(BINARY): src/callweave.c src/core/capture_control.c \
 		src/report.c src/report.h $(SKELETON_HEADER)
 	$(CC) $(CFLAGS) $(LIBBPF_CFLAGS) $(LIBELF_CFLAGS) -Isrc \
 		src/callweave.c src/core/capture_control.c \
+		src/core/output_stream.c \
 		src/core/fd_resources.c \
 		src/async/async_output.c src/config.c \
 		src/epoll/epoll.c src/epoll/epoll_report.c \
@@ -149,7 +154,7 @@ $(BINARY): src/callweave.c src/core/capture_control.c \
 		src/symbols.c src/io_uring/io_uring.c \
 		src/io_uring/io_uring_report.c \
 		src/io_uring/io_uring_resources.c src/report.c \
-		src/runtime_report.c -o $@ \
+		src/runtime_report.c src/analysis/callback_blame.c -o $@ \
 		$(LIBBPF_LIBS) $(LIBELF_LIBS) $(ZLIB_LIBS)
 
 $(TEST_BINARY): test/test.c
@@ -185,9 +190,32 @@ $(EPOLL_TEST_BINARY): test/test_epoll.c
 		-fno-inline -rdynamic $< -o $@ -pthread
 
 $(REPORT_TEST_BINARY): test/test_report.c src/report.c src/report.h \
-		src/runtime_report.c src/runtime_report.h
+		src/runtime_report.c src/runtime_report.h src/analysis/callback_blame.c \
+		src/analysis/callback_blame.h src/analysis/blame_view.h
 	$(CC) $(CFLAGS) -Isrc test/test_report.c src/report.c \
-		src/runtime_report.c -o $@
+		src/runtime_report.c src/analysis/callback_blame.c -o $@
+
+test/trace_output_test: test/test_output_stream.c test/test_check.h \
+		src/core/output_stream.c src/core/output_stream.h \
+		src/core/capture_control.c src/core/capture_control.h
+	$(CC) $(CFLAGS) -Isrc test/test_output_stream.c src/core/output_stream.c \
+		src/core/capture_control.c -o $@
+
+test/trace_blame_unit: test/test_callback_blame_unit.c test/test_check.h src/report.c src/report.h \
+		src/analysis/callback_blame.c src/analysis/callback_blame.h src/analysis/blame_view.h
+	$(CC) $(CFLAGS) -Isrc test/test_callback_blame_unit.c src/report.c \
+		src/analysis/callback_blame.c -o $@
+
+test/trace_blame_epoll: test/test_callback_blame.c test/test_check.h
+	$(CC) $(CFLAGS) -O0 -fno-omit-frame-pointer -fno-inline -rdynamic $< -o $@
+
+test/trace_blame_libuv: test/test_callback_blame.c test/test_check.h
+	$(CC) $(CFLAGS) -O0 -fno-omit-frame-pointer -fno-inline -rdynamic \
+		-DCW_TEST_LIBUV $(LIBUV_CFLAGS) $< -o $@ $(LIBUV_LIBS)
+
+test/trace_blame_libevent: test/test_callback_blame.c test/test_check.h
+	$(CC) $(CFLAGS) -O0 -fno-omit-frame-pointer -fno-inline -rdynamic \
+		-DCW_TEST_LIBEVENT $(LIBEVENT_CFLAGS) $< -o $@ $(LIBEVENT_LIBS)
 
 $(LIBUV_TEST_BINARY): test/test_libuv.c
 	@test -n "$(LIBUV_LIBS)" || \
@@ -260,6 +288,9 @@ demo-libuv-threadpool: $(BINARY) $(LIBUV_THREADPOOL_TEST_BINARY)
 		--startup-delay-ms 0
 
 clean:
+	rm -f test/trace_output_test
+	rm -f test/trace_blame_unit test/trace_blame_epoll \
+		test/trace_blame_libuv test/trace_blame_libevent
 	rm -f $(BINARY) $(TEST_BINARY) $(ASYNC_TEST_BINARY) \
 		$(THREAD_POOL_TEST_BINARY) $(COMPLEX_ASYNC_TEST_BINARY) \
 		$(LOCK_TEST_BINARY) $(IO_URING_TEST_BINARY) \

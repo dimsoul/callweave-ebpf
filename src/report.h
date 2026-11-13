@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #define CW_REPORT_MAX_HOPS 8
+struct cw_callback_blame;
 
 enum cw_report_work_kind {
     CW_REPORT_WORK_SCHEDULER = 0,
@@ -117,5 +118,8 @@ int cw_html_report_write(FILE *stream, const struct cw_report_chain *chain,
 int cw_html_report_end(FILE *stream,
                        const struct cw_queue_diagnostic *diagnostics,
                        size_t count);
+int cw_html_report_end_blame(FILE *stream,
+                            const struct cw_queue_diagnostic *diagnostics,
+                            size_t count, const struct cw_callback_blame *blame);
 
 #endif

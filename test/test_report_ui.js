@@ -34,7 +34,10 @@ function testReport(file) {
     createElementNS: (_, tag) => new Element(tag),
     querySelectorAll: () => tabs,
   };
-  const tabs = ['sequence', 'waterfall', 'details', 'unfinished'].map(name => {
+  const hasBlame = html.includes('id="tab-blame"');
+  const viewNames = ['sequence', 'waterfall', 'details', 'unfinished'];
+  if (hasBlame) viewNames.push('blame');
+  const tabs = viewNames.map(name => {
     const tab = document.getElementById('tab-' + name);
     tab.setAttribute('aria-controls', name + '-view');
     return tab;
@@ -61,8 +64,21 @@ function testReport(file) {
   // Click-to-inspect and tab switches must survive switching back to completed records.
   for (const row of document.getElementById('unfinished').children) if (row.onclick) row.onclick();
   for (const tab of tabs) tab.onclick();
-  assert.equal(document.getElementById('unfinished-view').hidden, false);
+  assert.equal(document.getElementById(viewNames.at(-1) + '-view').hidden, false);
   assert.equal(document.getElementById('sequence-view').hidden, true);
+  if (hasBlame) assert(document.getElementById('blame-content').textContent.length);
+  const blame = hasBlame ? vm.runInContext('blameReport', context) : null;
+  if (blame && blame.affected_callbacks) {
+    const select = document.getElementById('blame-content').children
+      .find(n => n.tag === 'label').children.find(n => n.tag === 'select');
+    for (const option of select.children) {
+      select.value = option.value;
+      select.onchange();
+      const text = document.getElementById('blame-content').textContent;
+      assert(text.includes('Evidence: ready +'));
+      assert(!text.includes('NaN') && !text.includes('undefined'));
+    }
+  }
   console.log(`PASS rendering logic: ${path.basename(file)} (${chains.length} records)`);
 }
 

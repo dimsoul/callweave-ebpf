@@ -790,6 +790,13 @@ int cw_runtime_report_write_open_json(
 int cw_runtime_report_write(
     struct cw_runtime_report *report, FILE *stream)
 {
+    return cw_runtime_report_write_blame(report, stream, NULL);
+}
+
+int cw_runtime_report_write_blame(
+    struct cw_runtime_report *report, FILE *stream,
+    const struct cw_callback_blame *blame)
+{
     bool first = true;
     size_t index;
 
@@ -812,5 +819,5 @@ int cw_runtime_report_write(
                                  &first))
             return -1;
     }
-    return cw_html_report_end(stream, NULL, 0);
+    return cw_html_report_end_blame(stream, NULL, 0, blame);
 }
