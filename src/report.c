@@ -437,6 +437,14 @@ int cw_html_report_begin(FILE *stream)
     return cw_html_report_begin_mode(stream, "async");
 }
 
+int cw_html_report_flight(FILE *stream, const char *metadata)
+{
+    if (!metadata) return 0;
+    return fputs("];const flightRecorder=", stream) == EOF ||
+           fputs(metadata, stream) == EOF ||
+           fputs(";const flightTail=[", stream) == EOF ? -1 : 0;
+}
+
 int cw_html_report_write(FILE *stream, const struct cw_report_chain *chain,
                          bool *first)
 {
@@ -468,6 +476,26 @@ int cw_html_report_end_blame(FILE *stream,
         "const exact=n=>{if(n>=1e9)return(n/1e9).toFixed(6)+' s';"
         "if(n>=1e6)return(n/1e6).toFixed(3)+' ms';"
         "if(n>=1e3)return(n/1e3).toFixed(3)+' µs';return n+' ns'};"
+        "if(typeof flightRecorder!=='undefined'){const f=flightRecorder,p=document.createElement('section');"
+        "p.className='panel';const h=document.createElement('h2');h.textContent='Flight recorder · '+"
+        "(f.triggered?(f.trigger_mode==='unfinished_age'?'unfinished age triggered':'latency triggered'):'stopped without trigger');p.append(h);"
+        "const d=document.createElement('p');d.textContent=(f.triggered?f.trigger_kind+' · '+ns(f.trigger_latency_ns)+'; ':'')+"
+        "'retained '+f.retained+' records; capacity evictions '+f.capacity_evicted+'; dropped '+f.dropped+'. '+"
+        "(f.triggered&&!f.post_window_complete?'Post-trigger window was cut short. ':'')+f.scope;"
+        "if(typeof flightHtmlOmitted!=='undefined'&&flightHtmlOmitted)d.textContent+=' HTML view omitted '+"
+        "flightHtmlOmitted+' additional operations (2048-operation limit); inspect JSON for retained details.';"
+        "p.append(d);if(f.age_evidence){const e=f.age_evidence,a=document.createElement('p');"
+        "a.textContent='At trigger: '+f.trigger_kind+' · age '+exact(e.age_ns)+' · global PID/TID '+"
+        "e.global_pid+'/'+(e.global_tid||'not observed')+' · key '+e.key+(e.state<=2?' · hop '+e.hop:'')+"
+        "(e.fd>=0?' · FD '+e.fd+' (generation '+e.fd_generation+')':'')+"
+        "(e.callback_address!=='0x0000000000000000'?' · callback '+e.callback_address:'')+'. '+"
+        "([3,7].includes(e.state)&&e.ring_ctx?'Ring '+e.ring_ctx+' · opcode '+e.opcode+'. ':'')+"
+        "(e.state===7?'CQE result '+e.result+' · flags '+e.cqe_flags+'. ':'')+"
+        "'This evidence is preserved even if the operation later recovers; it is not proof of a hang or an open-at-stop record.';p.append(a)}"
+        "if(f.age_threshold_ns){const a=document.createElement('p');a.textContent='Unfinished-state scan: '+"
+        "f.age_scanned+' entries examined; '+f.age_scan_errors+' read errors; '+f.age_scan_budget_hits+"
+        "' scan-budget limits reached. Bounded live scans are best effort, not an atomic snapshot.';p.append(a)}"
+        "document.querySelector('.toolbar').before(p);}"
         "const clock=t=>{const d=new Date(t);return d.toLocaleTimeString()+'.'+"
         "String(d.getMilliseconds()).padStart(3,'0')};"
         "const sum=c=>c.hops.reduce((n,h)=>n+h.queue_ns+h.work_ns,0);"
@@ -476,8 +504,9 @@ int cw_html_report_end_blame(FILE *stream,
         "2:'target entered; return not observed',3:'SQE submitted; final CQE not observed',"
         "4:'ready event observed; callback entry not observed',"
         "5:'callback entered; return not observed',"
-        "6:'ready event observed; I/O dispatch not observed'}[c.state]||'operation incomplete');"
-        "const sourceLabel=h=>h.source+(h.source_exit?' completed':' started');"
+        "6:'ready event observed; I/O dispatch not observed',"
+        "7:'CQE observed; application callback entry not observed'}[c.state]||'operation incomplete');"
+        "const sourceLabel=h=>h.source.startsWith('CQE ')?h.source:h.source+(h.source_exit?' completed':' started');"
         "const handoffParts=h=>{if(h.handoff_kind!==1||!(h.handoff_flags&1))"
         "return[{n:'queue',v:h.queue_ns,c:'queue'}];const p="
         "[{n:'completion publish',v:h.publish_ns,c:'publish'},"
@@ -595,7 +624,7 @@ int cw_html_report_end_blame(FILE *stream,
         "return top+plotHeight}}"
         "function chainDescription(c,i){const last=c.hops[c.hops.length-1],date=new Date(c.timestamp_ms);"
         "return'#'+(i+1)+(isOpen(c)?' · OPEN AT STOP':'')+(c.name?' · '+c.name:'')+' · '+date.toLocaleString()+'.'+String(date.getMilliseconds()).padStart(3,'0')+"
-        "(c.pid_namespace==='global'?' · global PID ':' · PID ')+c.pid+'/TID '+c.tid+(last&&last.key!=='0x0000000000000000'?' · key '+last.key:'')+"
+        "(c.pid_namespace==='global'?' · global PID ':' · PID ')+c.pid+'/TID '+(c.tid||'not observed')+(last&&last.key!=='0x0000000000000000'?' · key '+last.key:'')+"
         "(c.truncated?' · '+c.truncated+' earlier hop(s) truncated':'')}"
         "function renderIoUringSequence(c){const root=$('sequence');root.replaceChildren();"
         "if(!c.hops.length){root.innerHTML='<div class=\"empty\">No request phases were captured.</div>';return}"
@@ -822,6 +851,7 @@ int cw_html_report_end_blame(FILE *stream,
         "'aria-label':'Unfinished operation: observed boundaries and capture cutoff'});"
         "tids.forEach(tid=>{const x=laneX(tid);svgText(svg,x,34,'TID '+tid,'seq-thread','middle');"
         "svg.appendChild(svgNode('line',{x1:x,y1:52,x2:x,y2:height-30,class:'seq-life'}))});"
+        "if(!tids.length)svgText(svg,640,34,'Observed boundary · thread unavailable','seq-sub','middle');"
         "const lines=value=>{const out=[];while(value.length>65){let n=value.lastIndexOf(' ',65);"
         "if(n<20)n=65;out.push(value.slice(0,n));value=value.slice(n).trimStart()}out.push(value);return out};"
         "let elapsed=0;c.hops.forEach((h,index)=>{const y=80+index*155,last=index===c.hops.length-1,"

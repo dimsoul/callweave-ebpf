@@ -470,6 +470,36 @@ int cw_runtime_report_capture_open_io_uring(
     return 0;
 }
 
+int cw_runtime_report_capture_open_io_callback(struct cw_runtime_report *report,
+    const struct io_uring_completion_key *key, const struct io_uring_completion_context *state,
+    uint64_t now_ns, const char *operation, const char *callback_name)
+{
+    if (!report || !key || !state || !state->completion_ns || now_ns < state->completion_ns)
+        return 0;
+    struct cw_runtime_record *record = new_open_record(report);
+    if (!record) return report->count >= CW_RUNTIME_REPORT_MAX_RECORDS ? 0 : -1;
+    char source[CW_RUNTIME_LABEL_SIZE], target[CW_RUNTIME_LABEL_SIZE];
+    snprintf(source, sizeof(source), "CQE %s result=%d observed",
+             operation ? operation : "IO", state->result);
+    format_callback_label(report, callback_name, target, sizeof(target));
+    snprintf(record->name, sizeof(record->name), "%s user_data=0x%llx · callback entry missing",
+             operation ? operation : "IO", (unsigned long long)key->user_data);
+    record->match_id = state->request;
+    record->match_data = key->user_data;
+    record->chain.timestamp_ms = realtime_milliseconds(state->completion_ns);
+    record->chain.pid = key->global_pid;
+    record->chain.state = CW_REPORT_OPEN_IO_URING_CALLBACK;
+    record->chain.open_age_ns = now_ns - state->completion_ns;
+    struct cw_report_hop *hop = add_hop(record, source, target);
+    if (!hop) return -1;
+    hop->pid = key->global_pid;
+    hop->key = key->user_data;
+    hop->queue_ns = record->chain.open_age_ns;
+    /* Both TIDs remain unknown. This is a pending boundary, not CPU work. */
+    update_duration(record);
+    return 0;
+}
+
 static struct cw_runtime_record *find_epoll_record(
     struct cw_runtime_report *report, uint64_t ready_ns,
     int fd, uint64_t data)
@@ -797,6 +827,13 @@ int cw_runtime_report_write_blame(
     struct cw_runtime_report *report, FILE *stream,
     const struct cw_callback_blame *blame)
 {
+    return cw_runtime_report_write_incident(report, stream, blame, NULL);
+}
+
+int cw_runtime_report_write_incident(
+    struct cw_runtime_report *report, FILE *stream,
+    const struct cw_callback_blame *blame, const char *flight_metadata)
+{
     bool first = true;
     size_t index;
 
@@ -819,5 +856,8 @@ int cw_runtime_report_write_blame(
                                  &first))
             return -1;
     }
+    if (cw_html_report_flight(stream, flight_metadata)) return -1;
+    if (flight_metadata && fprintf(stream,
+        "];const flightHtmlOmitted=%zu;const flightHtmlTail=[", report->dropped) < 0) return -1;
     return cw_html_report_end_blame(stream, NULL, 0, blame);
 }

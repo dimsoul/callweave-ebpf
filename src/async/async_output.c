@@ -13,36 +13,9 @@
 
 #include "async_events.h"
 #include "async_output.h"
+#include "async_snapshot.h"
 #include "callweave_internal.h"
 #include "report.h"
-
-struct async_context_key_snapshot {
-    uint32_t global_pid;
-    uint32_t reserved;
-    uint64_t value;
-};
-
-struct invocation_key_snapshot {
-    uint64_t pid_tgid;
-    uint32_t depth;
-    uint32_t reserved;
-};
-
-struct invocation_state_snapshot {
-    uint64_t start_ns;
-    uint64_t offcpu_ns;
-    uint64_t blocked_ns;
-    uint64_t runqueue_ns;
-    struct wait_resource wait;
-    uint32_t async_stats_done;
-    uint32_t reserved;
-};
-
-struct async_chain_snapshot {
-    uint32_t hop_count;
-    uint32_t truncated;
-    struct async_hop_event hops[MAX_ASYNC_HOPS];
-};
 
 static const char *futex_operation_name(uint32_t operation)
 {
@@ -776,7 +749,7 @@ int handle_event(void *context, void *data, size_t data_size)
     size_t entry_size = sizeof(*event);
     uint32_t maps_pid;
 
-    if (!cw_capture_running(output->control))
+    if (!output->replaying && !cw_capture_running(output->control))
         return 0;
     if (data_size < header_size) {
         fprintf(stderr,

@@ -540,22 +540,24 @@ static bool seed_libuv_ready_token(
     return true;
 }
 
+void cw_epoll_observe_ready(struct output_options *output, const struct cw_epoll_event *event)
+{
+    uint32_t count = event->captured_events;
+    if (count > CW_EPOLL_MAX_READY) count = CW_EPOLL_MAX_READY;
+    for (uint32_t index = 0; index < count; index++) {
+        (void)seed_libuv_ready_token(output, event, &event->ready[index]);
+        cw_fd_cache_one(&output->fd_resources, output->target_pid, event->ready[index].fd);
+    }
+}
+
 int cw_epoll_handle_event(void *context, void *data, size_t data_size)
 {
     struct output_options *output = context;
     const struct cw_epoll_event *event = data;
-    uint32_t index;
-
     if (data_size < sizeof(*event) ||
-        !cw_capture_running(output->control))
+        (!output->replaying && !cw_capture_running(output->control)))
         return 0;
-    for (index = 0; index < event->captured_events; index++) {
-        (void)seed_libuv_ready_token(
-            output, event, &event->ready[index]);
-        cw_fd_cache_one(
-            &output->fd_resources, output->target_pid,
-            event->ready[index].fd);
-    }
+    if (!output->replaying) cw_epoll_observe_ready(output, event);
 
     if (output->runtime_report &&
         cw_runtime_report_capture_epoll_wait(
@@ -1038,7 +1040,7 @@ int cw_epoll_handle_dispatch_event(
     const struct cw_epoll_dispatch_item *item;
 
     if (data_size < sizeof(*event) ||
-        !cw_capture_running(output->control))
+        (!output->replaying && !cw_capture_running(output->control)))
         return 0;
     item = &event->item;
     cw_fd_cache_one(
@@ -1108,6 +1110,7 @@ static int write_callback_json(
     if (fprintf(
             stream,
             "{\"type\":\"epoll_callback\","
+            "\"runtime\":\"%s\","
             "\"timestamp_ns\":%llu,\"pid\":%u,\"tid\":%u,"
             "\"global_pid\":%u,\"global_tid\":%u,"
             "\"epoll_fd\":%d,\"fd\":%d,"
@@ -1118,6 +1121,7 @@ static int write_callback_json(
             "\"callback_key\":\"0x%016llx\","
             "\"callback_address\":\"0x%016llx\","
             "\"ready_flags\":",
+            output->libevent_mode ? "libevent" : output->libuv_mode ? "libuv" : "epoll",
             (unsigned long long)realtime_ns,
             event->pid, event->tid,
             event->global_pid, event->global_tid,

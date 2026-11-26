@@ -18,7 +18,7 @@
 #endif
 
 static int fds[3], handled;
-static bool fast;
+static bool fast, age_hold;
 
 __attribute__((noinline)) void blame_dispatch(int fd)
 {
@@ -26,7 +26,7 @@ __attribute__((noinline)) void blame_dispatch(int fd)
 
     CHECK(read(fd, &value, sizeof(value)) == sizeof(value));
     if (fd == fds[0] && !fast)
-        usleep(50000);
+        usleep(age_hold ? 700000 : 50000);
     handled++;
 }
 
@@ -76,11 +76,12 @@ int main(int argc, char **argv)
 
     CHECK(epfd >= 0);
 #endif
-    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--fast"))) {
-        fprintf(stderr, "usage: %s [--fast]\n", argv[0]);
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--fast") && strcmp(argv[1], "--age-hold"))) {
+        fprintf(stderr, "usage: %s [--fast|--age-hold]\n", argv[0]);
         return 2;
     }
-    fast = argc == 2;
+    fast = argc == 2 && !strcmp(argv[1], "--fast");
+    age_hold = argc == 2 && !strcmp(argv[1], "--age-hold");
     for (i = 0; i < 3; i++) {
         fds[i] = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
         CHECK(fds[i] >= 0);
@@ -104,14 +105,14 @@ int main(int argc, char **argv)
 #endif
     }
     printf("PID %d: %s callback; slow fd=%d; victim fds=%d,%d\n",
-           getpid(), fast ? "fast" : "50ms", fds[0], fds[1], fds[2]);
+           getpid(), fast ? "fast" : age_hold ? "700ms" : "50ms", fds[0], fds[1], fds[2]);
     fflush(stdout);
     /* Let the native adapters consume registration events and attach uprobes. */
     usleep(750000);
     for (round = 0; round < 6; round++) {
-        int expected = handled + 3;
+        int expected = handled + (age_hold ? 1 : 3);
 
-        for (i = 0; i < 3; i++)
+        for (i = 0; i < (age_hold ? 1 : 3); i++)
             CHECK(write(fds[i], &value, sizeof(value)) == sizeof(value));
         while (handled < expected) {
 #if defined(CW_TEST_LIBEVENT)

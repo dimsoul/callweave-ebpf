@@ -79,6 +79,9 @@ enum cw_epoll_output_mode {
 };
 
 struct output_options {
+    struct cw_flight *flight;
+    struct cw_flight_age_scan *flight_age_scan;
+    bool replaying;
     struct cw_capture_control *control;
     bool show_return_value;
     bool show_duration;
@@ -97,6 +100,7 @@ struct output_options {
     int invocation_states_map_fd;
     int io_uring_stack_map_fd;
     int io_uring_requests_map_fd;
+    int io_uring_completions_map_fd;
     int io_uring_counters_map_fd;
     int io_uring_aggregate_map_fd;
     int io_uring_result_map_fd;

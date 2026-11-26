@@ -18,6 +18,8 @@
 - [Asynchronous call-chain tracing](features/async-call-chain.md)
 - [Queue and thread-pool diagnostics](features/queue-diagnostics.md)
 - [Callback blame](features/callback-blame.md): connect an event-loop occupier to waiting callbacks.
+- [Causal diff](features/causal-diff.md): compare good/bad JSONL runs by function path and observed phase.
+- [Flight recorder](features/flight-recorder.md): bounded incident windows triggered by completed latency or unfinished-stage age.
 - [epoll event-loop diagnostics](features/epoll.md)
 - [io_uring request diagnostics](features/io-uring.md)
 

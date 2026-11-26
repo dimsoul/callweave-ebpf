@@ -35,6 +35,10 @@
 
 #include "core/core_config.h"
 #include "core/output_stream.h"
+#include "diff/diff.h"
+#include "flight/recorder.h"
+#include "flight/capture.h"
+#include "flight/age.h"
 #include "async/async_config.h"
 #include "epoll/epoll_config.h"
 #include "io_uring/io_uring_config.h"
@@ -279,8 +283,15 @@ static void usage(FILE *stream, const char *program)
             "  %s -p PID --libevent\n"
             "  %s --libevent --exec PROGRAM -- [ARGS...]\n"
             "  %s --check-config PATH\n"
+            "  %s diff BASELINE.jsonl CANDIDATE.jsonl [--report PATH] [--format text|json]\n"
             "\n"
             "Options:\n"
+            "  --flight-recorder         bounded incident window; JSON export at stop\n"
+            "  --trigger-age-ms MS       trigger on an observed unfinished stage age\n"
+            "  --trigger-latency-ms MS    completed latency; latency or age trigger required\n"
+            "  --history-sec SEC         receipt-time history, 1..3600 (default 5)\n"
+            "  --after-trigger-sec SEC   post-trigger capture, 0..60 (default 2)\n"
+            "  --flight-memory-mb MB     raw event budget, 1..256 (default 16)\n"
             "  -p, --pid PID             only emit events from PID\n"
             "  -b, --binary PATH         executable or shared-library path\n"
             "  -m, --module MODULE       mapped module basename or absolute path\n"
@@ -383,7 +394,7 @@ static void usage(FILE *stream, const char *program)
             "is used with --config, --epoll, --libuv, or --libevent.\n",
             program, program, program, program, program, program, program,
             program, program, program, program, program, program, program,
-            program);
+            program, program);
 }
 
 static int parse_pid(const char *text, pid_t *pid)
@@ -789,10 +800,13 @@ enum long_option_id {
     OPT_MIN_EPOLL_DISPATCH_US,
     OPT_EPOLL_TOP,
     OPT_EXEC,
+    OPT_FLIGHT, OPT_FLIGHT_TRIGGER, OPT_FLIGHT_AGE, OPT_FLIGHT_HISTORY, OPT_FLIGHT_AFTER, OPT_FLIGHT_MEMORY,
 };
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "diff"))
+        return cw_diff_main(argc - 1, argv + 1);
     static const struct option long_options[] = {
         {"help", no_argument, NULL, 'h'},
         {"pid", required_argument, NULL, 'p'},
@@ -865,6 +879,12 @@ int main(int argc, char **argv)
          OPT_MIN_EPOLL_DISPATCH_US},
         {"epoll-top", required_argument, NULL, OPT_EPOLL_TOP},
         {"exec", required_argument, NULL, OPT_EXEC},
+        {"flight-recorder", no_argument, NULL, OPT_FLIGHT},
+        {"trigger-latency-ms", required_argument, NULL, OPT_FLIGHT_TRIGGER},
+        {"trigger-age-ms", required_argument, NULL, OPT_FLIGHT_AGE},
+        {"history-sec", required_argument, NULL, OPT_FLIGHT_HISTORY},
+        {"after-trigger-sec", required_argument, NULL, OPT_FLIGHT_AFTER},
+        {"flight-memory-mb", required_argument, NULL, OPT_FLIGHT_MEMORY},
         {0, 0, 0, 0},
     };
     struct bpf_uprobe_opts options = {
@@ -877,6 +897,11 @@ int main(int argc, char **argv)
     struct cw_capture_control control =
         CW_CAPTURE_CONTROL_INITIALIZER;
     struct cw_output_console console = {0};
+    struct cw_flight flight = {0};
+    struct cw_flight_age_scan flight_age_scan = {0};
+    bool flight_enabled = false, flight_option_seen = false;
+    uint32_t history_seconds = 5, after_seconds = 2, flight_mb = 16;
+    char *flight_metadata = NULL;
     struct output_options output = {
         .control = &control,
         .async_stack_map_fd = -1,
@@ -891,6 +916,7 @@ int main(int argc, char **argv)
         .invocation_states_map_fd = -1,
         .io_uring_stack_map_fd = -1,
         .io_uring_requests_map_fd = -1,
+        .io_uring_completions_map_fd = -1,
         .io_uring_counters_map_fd = -1,
         .io_uring_aggregate_map_fd = -1,
         .io_uring_result_map_fd = -1,
@@ -1204,6 +1230,42 @@ int main(int argc, char **argv)
         case OPT_BLAME:
             blame_enabled = true;
             break;
+        case OPT_FLIGHT:
+            flight_enabled = true;
+            break;
+        case OPT_FLIGHT_AGE:
+            flight_option_seen = true;
+            if (parse_cli_ms("--trigger-age-ms", optarg, &flight.age_threshold_ns) || !flight.age_threshold_ns) {
+                fprintf(stderr, "flight trigger age must be positive\n");
+                error = 2;
+                goto cleanup;
+            }
+            break;
+        case OPT_FLIGHT_TRIGGER:
+            flight_option_seen = true;
+            if (parse_cli_ms("--trigger-latency-ms", optarg, &flight.threshold_ns) || !flight.threshold_ns) {
+                fprintf(stderr, "flight trigger must be a positive latency\n");
+                error = 2;
+                goto cleanup;
+            }
+            break;
+        case OPT_FLIGHT_HISTORY:
+        case OPT_FLIGHT_AFTER:
+        case OPT_FLIGHT_MEMORY: {
+            flight_option_seen = true;
+            uint32_t value;
+            uint32_t minimum = option == OPT_FLIGHT_AFTER ? 0 : 1;
+            uint32_t maximum = option == OPT_FLIGHT_HISTORY ? 3600 : option == OPT_FLIGHT_AFTER ? 60 : 256;
+            if (parse_u32_range(optarg, minimum, maximum, &value)) {
+                fprintf(stderr, "invalid flight-recorder window or memory limit: %s\n", optarg);
+                error = 2;
+                goto cleanup;
+            }
+            if (option == OPT_FLIGHT_HISTORY) history_seconds = value;
+            else if (option == OPT_FLIGHT_AFTER) after_seconds = value;
+            else flight_mb = value;
+            break;
+        }
         case OPT_IO_URING:
             output.io_uring_mode = true;
             break;
@@ -1396,6 +1458,32 @@ int main(int argc, char **argv)
     }
 
     remaining_arguments = argc - optind;
+    if (flight_option_seen && !flight_enabled) {
+        fprintf(stderr, "flight options require --flight-recorder\n");
+        error = 2;
+        goto cleanup;
+    }
+    if (flight_enabled) {
+        if ((!flight.threshold_ns && !flight.age_threshold_ns) || (!output_path && !report_path) ||
+            (!output.show_async && !output.epoll_mode && !output.io_uring_mode) ||
+            check_config || output.max_events || blame_enabled || epoll_threshold_option_seen ||
+            (epoll_output_option_seen && output.epoll_output_mode != CW_EPOLL_OUTPUT_VERBOSE) ||
+            output.min_total_ns || output.min_queue_ns || output.min_work_ns ||
+            output.io_uring_min_latency_ns || output.io_uring_errors_only) {
+            fprintf(stderr, "--flight-recorder requires async/epoll/libuv/libevent/io-uring, "
+                "--trigger-latency-ms or --trigger-age-ms, and --output or --report; incompatible with detail filters, "
+                "--live, --summary-only, --max-events, --blame or --check-config\n");
+            error = 2;
+            goto cleanup;
+        }
+        json_output = true;
+        output.epoll_output_mode = CW_EPOLL_OUTPUT_VERBOSE;
+        flight.capacity = (size_t)flight_mb * 1024 * 1024;
+        flight.history_ns = (uint64_t)history_seconds * 1000000000ULL;
+        flight.after_ns = (uint64_t)after_seconds * 1000000000ULL;
+        output.flight = &flight;
+        output.flight_age_scan = &flight_age_scan;
+    }
     if (check_config) {
         if (remaining_arguments) {
             fprintf(stderr,
@@ -2627,6 +2715,8 @@ trace_target_ready:
         bpf_map__fd(skeleton->maps.io_uring_stacks);
     output.io_uring_requests_map_fd =
         bpf_map__fd(skeleton->maps.io_uring_requests);
+    output.io_uring_completions_map_fd =
+        bpf_map__fd(skeleton->maps.io_uring_completions);
     output.io_uring_counters_map_fd =
         bpf_map__fd(skeleton->maps.io_uring_counters);
     output.io_uring_aggregate_map_fd =
@@ -2984,14 +3074,14 @@ trace_target_ready:
         if (output.io_uring_mode) {
             event_map_fd =
                 bpf_map__fd(skeleton->maps.io_uring_events);
-            event_handler = cw_io_uring_handle_event;
+            event_handler = cw_flight_io;
         } else if (output.epoll_mode) {
             event_map_fd =
                 bpf_map__fd(skeleton->maps.epoll_events);
-            event_handler = cw_epoll_handle_event;
+            event_handler = cw_flight_epoll;
         } else {
             event_map_fd = bpf_map__fd(skeleton->maps.events);
-            event_handler = handle_event;
+            event_handler = cw_flight_async;
         }
         ring_buffer = ring_buffer__new(
             event_map_fd, event_handler, &output, NULL);
@@ -3006,7 +3096,7 @@ trace_target_ready:
         error = ring_buffer__add(
             ring_buffer,
             bpf_map__fd(skeleton->maps.io_uring_callback_events),
-            cw_io_uring_handle_callback_event, &output);
+            cw_flight_io_callback, &output);
         if (error) {
             fprintf(stderr,
                     "failed to add io_uring callback ring buffer: %s\n",
@@ -3018,7 +3108,7 @@ trace_target_ready:
         error = ring_buffer__add(
             ring_buffer,
             bpf_map__fd(skeleton->maps.epoll_dispatch_events),
-            cw_epoll_handle_dispatch_event, &output);
+            cw_flight_dispatch, &output);
         if (error) {
             fprintf(stderr,
                     "failed to add epoll dispatch ring buffer: %s\n",
@@ -3030,7 +3120,7 @@ trace_target_ready:
                 ring_buffer,
                 bpf_map__fd(
                     skeleton->maps.epoll_callback_events),
-                cw_epoll_handle_callback_event, &output);
+                cw_flight_callback, &output);
             if (error) {
                 fprintf(
                     stderr,
@@ -3072,6 +3162,13 @@ trace_target_ready:
         }
     }
 
+    if (output.flight) {
+        flight.started_ns = monotonic_time_ns();
+        fprintf(stderr, "Flight recorder armed: completed latency %.3f ms, unfinished age %.3f ms "
+                "(0 = disabled), history %u s, after %u s, raw budget %u MiB. "
+                "Summaries cover the full session.\n", (double)flight.threshold_ns / 1e6,
+                (double)flight.age_threshold_ns / 1e6, history_seconds, after_seconds, flight_mb);
+    }
     if (json_output) {
         if (output_path) {
             output.json_stream = cw_output_open(output_path, &control);
@@ -3385,6 +3482,16 @@ trace_target_ready:
     while (cw_capture_running(&control)) {
         int signal_error;
 
+        if (output.flight) {
+            cw_flight_poll_age(&output);
+            uint64_t now = monotonic_time_ns();
+            cw_flight_tick(&flight, now);
+            if (flight.triggered && now >= flight.deadline_ns) {
+                cw_capture_request_stop(&control, CW_STOP_DURATION);
+                break;
+            }
+        }
+
         error = ring_buffer__poll(ring_buffer, 250);
         if (output.libuv_mode)
             cw_libuv_refresh_epoll(
@@ -3422,7 +3529,7 @@ trace_target_ready:
             break;
         }
         error = 0;
-        if (output.show_async && output.diagnostic_interval_ms) {
+        if (!output.flight && output.show_async && output.diagnostic_interval_ms) {
             uint64_t now = monotonic_time_ns();
 
             if (now - output.diagnostic_last_ns >=
@@ -3462,6 +3569,8 @@ cleanup:
     /* Freeze every producer, including scheduler and dynamically attached
      * runtime callbacks, before reading maps or terminating an --exec child.
      * Keep registry metadata alive for symbol labels and final summaries. */
+    if (output.flight)
+        flight.stopped_ns = snapshot_ns ? snapshot_ns : monotonic_time_ns();
     if (skeleton)
         callweave_bpf__detach(skeleton);
     cw_runtime_callback_registry_detach(&libuv_runtime.callback_registry);
@@ -3472,6 +3581,32 @@ cleanup:
         bpf_link__destroy(libevent_runtime.api_links[--libevent_runtime.api_link_count]);
     while (async_link_count)
         bpf_link__destroy(async_links[--async_link_count]);
+    if (output.flight && flight.started_ns) {
+        /* Producers are detached. Drain transport before freezing the bounded
+         * receipt-time window; do not re-arm or ingest during replay. */
+        if (finalize_outputs && ring_buffer) {
+            flight.draining = true;
+            int drain_error = ring_buffer__consume(ring_buffer);
+            flight.draining = false;
+            if (drain_error < 0 && !error) error = drain_error;
+        }
+        cw_flight_freeze(&flight, flight.stopped_ns);
+        flight_metadata = cw_flight_metadata(&flight);
+        if (!flight_metadata) { error = -ENOMEM; finalize_outputs = false; }
+        if (finalize_outputs) {
+            cw_capture_request_stop(&control, CW_STOP_DURATION);
+            if (output.json_stream && fprintf(output.json_stream, "%s\n", flight_metadata) < 0)
+                output.export_failed = true;
+            fprintf(stderr, "Flight recorder %s: retained=%zu, capacity-evicted=%llu, "
+                    "dropped=%llu. Exporting incident window.\n",
+                    flight.triggered ? "triggered" : "stopped without trigger", flight.count,
+                    (unsigned long long)flight.capacity_evicted, (unsigned long long)flight.dropped);
+            output.replaying = true;
+            int replay_error = cw_flight_replay(&flight, &output, cw_flight_cancelled);
+            output.replaying = false;
+            if (replay_error && !error) error = replay_error;
+        }
+    }
     if (finalize_outputs && output.diagnostic_last_ns) {
         if (!snapshot_ns)
             snapshot_ns = monotonic_time_ns();
@@ -3565,8 +3700,8 @@ cleanup:
             int report_error;
 
             if (output.runtime_report) {
-                report_error = cw_runtime_report_write_blame(
-                    output.runtime_report, output.report_stream, output.callback_blame);
+                report_error = cw_runtime_report_write_incident(
+                    output.runtime_report, output.report_stream, output.callback_blame, flight_metadata);
             } else {
                 struct cw_queue_diagnostic diagnostics[MAX_ASYNC_HOPS];
                 struct async_hop_stats raw[MAX_ASYNC_HOPS];
@@ -3574,7 +3709,8 @@ cleanup:
                     read_queue_diagnostics(
                         &output, diagnostics, raw);
 
-                report_error = cw_html_report_end(
+                report_error = cw_html_report_flight(output.report_stream, flight_metadata);
+                if (!report_error) report_error = cw_html_report_end(
                     output.report_stream, diagnostics,
                     diagnostic_count);
             }
@@ -3589,6 +3725,8 @@ cleanup:
             error = -errno;
     }
     cw_runtime_report_destroy(output.runtime_report);
+    cw_flight_destroy(&flight);
+    free(flight_metadata);
     cw_callback_blame_destroy(output.callback_blame);
     if (output.json_stream) {
         finalize_outputs = !cw_capture_cancelled(&control);

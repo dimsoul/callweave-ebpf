@@ -153,6 +153,9 @@ static int write_runtime_report(const char *path)
         .opcode = 23,
         .comm = "api-main",
     };
+    struct io_uring_completion_key pending_callback_key = {.global_pid = 42000, .user_data = 0xc014};
+    struct io_uring_completion_context pending_callback = {
+        .completion_ns = 1785811426800000000ULL, .opcode = 0, .result = 0};
     FILE *stream;
     int result = -1;
 
@@ -166,7 +169,9 @@ static int write_runtime_report(const char *path)
             report, &callback, "READ", "process_io_completion", true) ||
         cw_runtime_report_capture_open_io_uring(
             report, 0xdef, &open_request,
-            1785811426820000000ULL, "WRITE"))
+            1785811426820000000ULL, "WRITE") ||
+        cw_runtime_report_capture_open_io_callback(report, &pending_callback_key,
+            &pending_callback, 1785811426820000000ULL, "NOP", "process_io_completion"))
         goto out;
     stream = fopen(path, "wb");
     if (!stream)

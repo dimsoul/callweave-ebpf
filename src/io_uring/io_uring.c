@@ -77,6 +77,37 @@ const char *cw_io_uring_opcode_name(uint8_t opcode)
     }
 }
 
+static size_t capture_open_callbacks(struct output_options *output, uint64_t now_ns)
+{
+    struct io_uring_completion_key key = {0}, next_key;
+    const void *previous = NULL;
+    size_t count = 0;
+    if (!output->io_uring_callback_name || output->io_uring_completions_map_fd < 0) return 0;
+    while (!cw_capture_cancelled(output->control) &&
+           !bpf_map_get_next_key(output->io_uring_completions_map_fd, previous, &next_key)) {
+        struct io_uring_completion_context state;
+        key = next_key;
+        previous = &key;
+        if (bpf_map_lookup_elem(output->io_uring_completions_map_fd, &key, &state) ||
+            !state.completion_ns || now_ns < state.completion_ns) continue;
+        FILE *stream = output->json_output ? stderr : stdout;
+        char interval[64];
+        format_interval(interval, sizeof(interval), now_ns - state.completion_ns);
+        if (!count) fprintf(stream, "\nOpen io_uring callback dispatches at capture stop\n"
+            "  CQE observed; configured callback entry not observed. This is not proof of a hang.\n");
+        fprintf(stream, "  OPEN  %s user_data=0x%016llx ring=0x%llx result=%d flags=0x%x "
+            "global PID=%u age=%s -> %s (callback thread not observed)\n",
+            cw_io_uring_opcode_name(state.opcode), (unsigned long long)key.user_data,
+            (unsigned long long)state.ring_ctx, state.result, state.cqe_flags,
+            key.global_pid, interval, output->io_uring_callback_name);
+        if (cw_runtime_report_capture_open_io_callback(output->runtime_report, &key,
+                &state, now_ns, cw_io_uring_opcode_name(state.opcode), output->io_uring_callback_name))
+            output->export_failed = true;
+        count++;
+    }
+    return count;
+}
+
 size_t cw_io_uring_capture_open_requests(
     struct output_options *output, uint64_t now_ns)
 {
@@ -126,7 +157,7 @@ size_t cw_io_uring_capture_open_requests(
         }
         count++;
     }
-    return count;
+    return count + capture_open_callbacks(output, now_ns);
 }
 
 int cw_io_uring_write_json_string(
@@ -188,7 +219,7 @@ int cw_io_uring_handle_event(void *context, void *data, size_t data_size)
 
     if (data_size < sizeof(*event))
         return 0;
-    if (!cw_capture_running(output->control))
+    if (!output->replaying && !cw_capture_running(output->control))
         return 0;
 
     cw_io_uring_cache_fd_resource(output, event->fd);
@@ -365,7 +396,7 @@ int cw_io_uring_handle_callback_event(
             output->runtime_report, event,
             operation,
             output->io_uring_callback_name,
-            cw_capture_running(output->control))) {
+            (output->replaying || cw_capture_running(output->control)))) {
         fprintf(stderr,
                 "failed to collect io_uring callback HTML report data\n");
         output->export_failed = true;
@@ -423,7 +454,7 @@ int cw_io_uring_handle_callback_event(
     }
 
     /* Final drain is for report correlation, not another verbose pass. */
-    if (!cw_capture_running(output->control))
+    if (!output->replaying && !cw_capture_running(output->control))
         return 0;
 
     print_event_time(event->timestamp_ns);

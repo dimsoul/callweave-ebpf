@@ -691,6 +691,7 @@ int trace_io_uring_callback(struct pt_regs *ctx)
 
     struct io_uring_completion_key key = {0};
     struct io_uring_completion_context *completion;
+    struct io_uring_completion_context saved;
     struct io_uring_callback_event *event;
     u64 pid_tgid;
     u64 now;
@@ -716,6 +717,10 @@ int trace_io_uring_callback(struct pt_regs *ctx)
             __sync_fetch_and_add(&counters->callback_unmatched, 1);
         return 0;
     }
+    /* Entry consumes the pending state even when the detail ring is full.
+     * Otherwise transport loss masquerades as a callback that never ran. */
+    saved = *completion;
+    bpf_map_delete_elem(&io_uring_completions, &key);
     if (counters)
         __sync_fetch_and_add(&counters->callback_matched, 1);
     now = bpf_ktime_get_ns();
@@ -727,27 +732,26 @@ int trace_io_uring_callback(struct pt_regs *ctx)
         return 0;
     }
     event->timestamp_ns = now;
-    event->completion_ns = completion->completion_ns;
+    event->completion_ns = saved.completion_ns;
     event->callback_delay_ns =
-        now >= completion->completion_ns ?
-            now - completion->completion_ns : 0;
-    event->request_duration_ns = completion->duration_ns;
-    event->ring_ctx = completion->ring_ctx;
-    event->request = completion->request;
+        now >= saved.completion_ns ?
+            now - saved.completion_ns : 0;
+    event->request_duration_ns = saved.duration_ns;
+    event->ring_ctx = saved.ring_ctx;
+    event->request = saved.request;
     event->user_data = key.user_data;
     event->pid = pid;
     event->tid = tid;
     event->global_pid = global_pid;
     event->global_tid = global_tid;
-    event->result = completion->result;
-    event->cqe_flags = completion->cqe_flags;
+    event->result = saved.result;
+    event->cqe_flags = saved.cqe_flags;
     event->stack_id = bpf_get_stackid(ctx, &io_uring_stacks,
                                       BPF_F_USER_STACK);
-    event->opcode = completion->opcode;
+    event->opcode = saved.opcode;
     __builtin_memset(event->reserved, 0, sizeof(event->reserved));
     bpf_get_current_comm(event->comm, sizeof(event->comm));
     bpf_ringbuf_submit(event, 0);
-    bpf_map_delete_elem(&io_uring_completions, &key);
     return 0;
 }
 

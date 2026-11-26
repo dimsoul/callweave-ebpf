@@ -286,6 +286,38 @@ static int submit_pending_timeout(struct test_ring *ring)
     return 0;
 }
 
+static int callback_fixture(struct test_ring *ring, const char *mode)
+{
+    bool burst = !strcmp(mode, "--callback-burst");
+    unsigned count = burst ? 40000 : 1;
+    for (unsigned i = 0; i < count && !stopping; i++) {
+        unsigned tail = __atomic_load_n(ring->sq_tail, __ATOMIC_RELAXED);
+        unsigned index = tail & *ring->sq_mask;
+        struct io_uring_sqe *sqe = &ring->sqes[index];
+        memset(sqe, 0, sizeof(*sqe));
+        sqe->opcode = IORING_OP_NOP;
+        sqe->user_data = 0xc011beefULL + i;
+        ring->sq_array[index] = index;
+        __atomic_store_n(ring->sq_tail, tail + 1, __ATOMIC_RELEASE);
+        if (syscall(__NR_io_uring_enter, ring->fd, 1, 1, IORING_ENTER_GETEVENTS, NULL, 0) != 1)
+            return -1;
+        unsigned head = __atomic_load_n(ring->cq_head, __ATOMIC_RELAXED);
+        unsigned cq_tail = __atomic_load_n(ring->cq_tail, __ATOMIC_ACQUIRE);
+        if (head == cq_tail) { errno = EIO; return -1; }
+        struct io_uring_cqe cqe = ring->cqes[head & *ring->cq_mask];
+        if (cqe.res != 0 || cqe.user_data != sqe->user_data) { errno = EIO; return -1; }
+        __atomic_store_n(ring->cq_head, head + 1, __ATOMIC_RELEASE);
+        if (!strcmp(mode, "--callback-pending")) break;
+        if (!strcmp(mode, "--callback-recover")) usleep(700000);
+        if (!stopping) process_io_completion(cqe.user_data);
+    }
+    printf("callback fixture ready: %s (CQE observed%s)\n", mode,
+           !strcmp(mode, "--callback-pending") ? ", callback withheld" : ", callbacks dispatched");
+    fflush(stdout);
+    for (unsigned i = 0; i < 30 && !stopping; i++) sleep(1);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     struct test_ring ring;
@@ -295,12 +327,16 @@ int main(int argc, char **argv)
     char *end = NULL;
     int file_fd = -1;
     bool pending = argc == 2 && !strcmp(argv[1], "--pending");
+    bool callback_case = argc == 2 && (!strcmp(argv[1], "--callback-pending") ||
+        !strcmp(argv[1], "--callback-recover") || !strcmp(argv[1], "--callback-fast") ||
+        !strcmp(argv[1], "--callback-burst"));
 
     if (argc > 2) {
-        fprintf(stderr, "usage: %s [REQUEST_COUNT|--pending]\n", argv[0]);
+        fprintf(stderr, "usage: %s [REQUEST_COUNT|--pending|--callback-pending|"
+                "--callback-recover|--callback-fast|--callback-burst]\n", argv[0]);
         return 2;
     }
-    if (argc == 2 && !pending) {
+    if (argc == 2 && !pending && !callback_case) {
         errno = 0;
         request_count = strtoull(argv[1], &end, 10);
         if (errno || !end || *end || !request_count) {
@@ -324,6 +360,12 @@ int main(int argc, char **argv)
     if (create_ring(&ring, 8)) {
         fprintf(stderr, "io_uring_setup failed: %s\n", strerror(errno));
         return 1;
+    }
+    if (callback_case) {
+        int result = callback_fixture(&ring, argv[1]);
+        if (result) perror("callback fixture");
+        destroy_ring(&ring);
+        return result ? 1 : 0;
     }
     if (pending) {
         int result = submit_pending_timeout(&ring);

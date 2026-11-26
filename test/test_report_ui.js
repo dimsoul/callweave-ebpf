@@ -14,6 +14,7 @@ class Element {
   getAttribute(key) { return this.attrs[key]; }
   appendChild(child) { this.children.push(child); return child; }
   append(...children) { this.children.push(...children); }
+  before(...children) { this.previous = children; }
   replaceChildren(...children) { this.text = ''; this.children = children; }
   set textContent(value) { this.text = String(value); this.children = []; }
   get textContent() { return this.text + this.children.map(c => c.textContent).join(' '); }
@@ -33,6 +34,7 @@ function testReport(file) {
     createElement: tag => new Element(tag),
     createElementNS: (_, tag) => new Element(tag),
     querySelectorAll: () => tabs,
+    querySelector: selector => document.getElementById(selector),
   };
   const hasBlame = html.includes('id="tab-blame"');
   const viewNames = ['sequence', 'waterfall', 'details', 'unfinished'];
@@ -44,6 +46,17 @@ function testReport(file) {
   });
   const context = vm.createContext({document});
   vm.runInContext(script, context, {timeout: 3000});
+  const flight = vm.runInContext('typeof flightRecorder === "undefined" ? null : flightRecorder', context);
+  if (flight) {
+    const banner = document.getElementById('.toolbar').previous[0].textContent;
+    assert(banner.includes('Flight recorder'));
+    assert(!banner.includes('undefined') && !banner.includes('NaN'));
+    if (flight.age_evidence) {
+      assert(banner.includes('unfinished age triggered'));
+      assert(banner.includes(flight.age_evidence.key));
+      assert(banner.includes('not proof of a hang or an open-at-stop record'));
+    }
+  }
   const chains = vm.runInContext('chains', context);
   const completed = chains.filter(c => c.status !== 'open_at_stop');
   assert.equal(document.getElementById('openCount').textContent,
@@ -59,6 +72,12 @@ function testReport(file) {
              !text.includes('event complete'), 'open record rendered as completed');
       assert(!/TID 0\b/.test(text), 'unknown thread must not receive a lane');
       assert(document.getElementById('sequenceNote').textContent.includes('not proof'));
+      if (chains[i].state === 7) {
+        assert(text.includes('CQE ') && text.includes('NOT OBSERVED'));
+        assert(text.includes('thread unavailable'));
+        assert(!text.includes('final CQE NOT OBSERVED'), 'CQE is already complete');
+        assert(chains[i].hops.every(h => h.work_ns === 0), 'pending dispatch is not kernel work');
+      }
     }
   }
   // Click-to-inspect and tab switches must survive switching back to completed records.

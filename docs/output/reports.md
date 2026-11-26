@@ -49,6 +49,31 @@ complete report. An output FIFO needs an already-open reader, otherwise opening
 it fails promptly. Ordinary filesystem writes still follow kernel I/O semantics:
 this does not promise interruption of uninterruptible disk or filesystem I/O.
 
+## Triggered incident windows
+
+For intermittent spikes, [flight recorder mode](../features/flight-recorder.md)
+buffers a bounded recent window and exports it at stop. Its JSON metadata and
+HTML incident banner distinguish retained details from full-session BPF counters
+and stop-time open records. `--trigger-age-ms` can trigger before a request
+completes; its `age_evidence` is preserved separately even if it later recovers.
+Report generation is deferred; this is not continuous
+disk logging or a guarantee of loss-free history.
+
+## Comparing two captures
+
+`callweave diff BASELINE.jsonl CANDIDATE.jsonl --report ./callweave-diff.html`
+produces a separate, offline HTML comparison of detailed records. It does not
+need root, a live target, or a BPF attachment. Use `--verbose` when collecting
+epoll/libuv/libevent JSON for comparison: the default summary has no per-call
+samples, and `--live` filters short events. Both runs need matching capture
+settings. New `epoll_callback` records include a `runtime` field so similarly
+named callbacks from different adapters remain separate.
+
+See [causal diff](../features/causal-diff.md) for supported boundaries, matching
+rules, exclusions, and a complete two-run example. This static report has no
+external scripts or network requests; it is not an extra tab in a single-run
+Sequence report.
+
 ## Callback blame
 
 With `--blame`, epoll/libuv/libevent callback captures include an independent
@@ -88,6 +113,7 @@ stage, correlation key, thread, and age. JSON chain records use
 | 4 | epoll ready; callback entry not observed | Ready event |
 | 5 | Callback entry; return not observed | Callback entry |
 | 6 | epoll ready; I/O dispatch not observed | Ready event |
+| 7 | io_uring CQE; configured application callback entry not observed | Most recent correlated CQE |
 
 Open records are excluded from completed-chain averages, maxima, and percentiles.
 Completed-event latency filters do not hide open snapshots, and `--max-events`
@@ -109,8 +135,11 @@ of a real stall.
 This is a bounded best-effort snapshot, not an audit of every submitted task:
 expired/evicted contexts, map-update failures, missed probes, and events before
 attachment cannot be recovered. Callback expectations depend on the configured
-or discovered probes. No claim is made about CQE-to-callback stalls in io_uring
-or standalone I/O syscalls that have already entered but not returned. Runtime
+or discovered probes. io_uring state 7 requires `--io-callback` and records only
+the latest completion per process/`user_data`; it may coexist with state 3
+for a still-active multishot request. Its thread IDs remain unavailable until
+callback entry; it is dispatch waiting, not kernel execution or callback work.
+Standalone I/O syscalls that have already entered but not returned are not covered. Runtime
 HTML retains at most 2,048 records and prioritizes open entries at stop; the
 terminal reports all retained map entries unless finalization is cancelled.
 

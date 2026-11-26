@@ -78,6 +78,7 @@ SKELETON_HEADER := src/callweave.skel.h
 	demo-async demo-io-uring demo-epoll demo-libuv-threadpool
 
 all: $(BINARY) $(TEST_BINARY) $(ASYNC_TEST_BINARY) \
+	test/trace_flight_test test/trace_flight_unit test/trace_flight_age_unit \
 	$(THREAD_POOL_TEST_BINARY) $(COMPLEX_ASYNC_TEST_BINARY) \
 	$(LOCK_TEST_BINARY) $(IO_URING_TEST_BINARY) $(EPOLL_TEST_BINARY) \
 	$(REPORT_TEST_BINARY) $(UNFINISHED_TEST_BINARY) \
@@ -88,6 +89,17 @@ $(VMLINUX_HEADER):
 	@test -r /sys/kernel/btf/vmlinux || \
 		{ echo "error: /sys/kernel/btf/vmlinux is unavailable" >&2; exit 1; }
 	$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@
+
+test/trace_flight_test: test/test_flight_target.c
+	$(CC) -std=gnu11 -O0 -g -Wall -Wextra -fno-omit-frame-pointer -fno-inline -rdynamic $< -o $@ -pthread
+
+test/trace_flight_unit: test/test_flight_unit.c src/flight/recorder.c src/flight/recorder.h
+	$(CC) $(CFLAGS) -Isrc test/test_flight_unit.c src/flight/recorder.c -o $@
+
+test/trace_flight_age_unit: test/test_flight_age_unit.c src/flight/age.c src/flight/age.h \
+		src/flight/recorder.c src/flight/recorder.h src/async/async_snapshot.h \
+		src/async/async_events.h src/callweave_internal.h src/epoll/epoll_shared.h src/io_uring/io_uring_shared.h
+	$(CC) $(CFLAGS) -Isrc test/test_flight_age_unit.c src/flight/age.c src/flight/recorder.c -o $@
 
 $(BPF_OBJECT): src/callweave.bpf.c \
 		src/core/core_config.h src/core/capture.bpf.h src/async/async_config.h \
@@ -113,6 +125,10 @@ $(SKELETON_HEADER): $(BPF_OBJECT)
 	$(BPFTOOL) gen skeleton $< > $@
 
 $(BINARY): src/callweave.c src/core/capture_control.c \
+		src/flight/age.c src/flight/age.h src/async/async_snapshot.h \
+		src/flight/recorder.c src/flight/recorder.h src/flight/capture.c src/flight/capture.h \
+		src/diff/diff.c src/diff/diff_read.c src/diff/json.c \
+		src/diff/diff.h src/diff/diff_internal.h src/diff/json.h \
 		src/core/output_stream.c src/core/output_stream.h \
 		src/analysis/callback_blame.c src/analysis/callback_blame.h \
 		src/analysis/blame_view.h \
@@ -145,7 +161,9 @@ $(BINARY): src/callweave.c src/core/capture_control.c \
 	$(CC) $(CFLAGS) $(LIBBPF_CFLAGS) $(LIBELF_CFLAGS) -Isrc \
 		src/callweave.c src/core/capture_control.c \
 		src/core/output_stream.c \
+		src/diff/diff.c src/diff/diff_read.c src/diff/json.c \
 		src/core/fd_resources.c \
+		src/flight/recorder.c src/flight/capture.c src/flight/age.c \
 		src/async/async_output.c src/config.c \
 		src/epoll/epoll.c src/epoll/epoll_report.c \
 		src/epoll/epoll_resources.c \
@@ -288,6 +306,7 @@ demo-libuv-threadpool: $(BINARY) $(LIBUV_THREADPOOL_TEST_BINARY)
 		--startup-delay-ms 0
 
 clean:
+	rm -f test/trace_flight_test test/trace_flight_unit test/trace_flight_age_unit
 	rm -f test/trace_output_test
 	rm -f test/trace_blame_unit test/trace_blame_epoll \
 		test/trace_blame_libuv test/trace_blame_libevent

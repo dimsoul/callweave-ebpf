@@ -114,6 +114,12 @@ jobs:
             exit 1
           fi
 
+      - name: Test offline causal diff
+        run: python3 test/test_diff.py
+
+      - name: Test flight recorder bounds and CLI
+        run: python3 test/test_flight.py
+
       - name: Test cancellation and NDEBUG fixtures
         run: |
           python3 test/test_output_stream.py

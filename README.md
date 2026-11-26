@@ -81,6 +81,7 @@ Callweave is designed to answer questions such as:
 - Did a libuv or libevent callback actually run, or is only a weaker fallback correlation available?
 - Which futex blocked a slow event-loop callback, and which thread woke it?
 - Which callback occupied the event loop while other ready callbacks waited?
+- Compared with a good run, which observed phase became slower?
 
 ## Real problem cases
 
@@ -113,10 +114,26 @@ Callweave complements sampling profilers and distributed tracing. A profiler sho
 | Native functions | Entry stack, return value, duration, scheduler-state attribution, and futex waker | [Function tracing](docs/features/function-tracing.md) |
 | Cross-thread work | Up to eight handoffs with queue and work latency for every hop | [Async call chains](docs/features/async-call-chain.md) |
 | Thread pools | Pending and active work, worker observations, tail latency, and deterministic bottleneck hints | [Queue diagnostics](docs/features/queue-diagnostics.md) |
+| Run comparison | Offline good/bad JSONL comparison by function path, with stage deltas and sample coverage | [Causal diff](docs/features/causal-diff.md) |
+| Intermittent spikes / stuck operations | Bounded history, completed-latency or unfinished-age triggers, and post-trigger incident export | [Flight recorder](docs/features/flight-recorder.md) |
 | epoll | Wait batches, ready-to-I/O dispatch, FD lifetime, wake sources, callback timing, callback futex/waker attribution, ET/ONESHOT diagnostics, and waiter fairness | [epoll diagnostics](docs/features/epoll.md) |
 | io_uring | SQE-to-CQE latency, io-wq behavior, ring pressure, errors, linked requests, resources, and optional user callback correlation | [io_uring diagnostics](docs/features/io-uring.md) |
 | libuv | Automatic native `uv_poll_t` handle, FD, and callback discovery over the epoll tracer | [libuv adapter](docs/runtimes/libuv.md) |
 | libevent | Automatic raw-event, socket-bufferevent, existing-FD listener, FD, and application-callback discovery through stable public APIs | [libevent adapter](docs/runtimes/libevent.md) |
+
+## Compare a good run with a slow run
+
+Using a source build with the diff subcommand, compare two detailed JSONL
+captures without root or a running target:
+
+```sh
+./callweave diff ./good.jsonl ./bad.jsonl --report ./callweave-diff.html
+```
+
+The report separates queueing, dispatch, and execution changes, keeps unmatched
+paths separate, and identifies the largest observed stage increase. It does not
+claim that a timing difference proves causation. See the
+[reproducible good/bad example and capture requirements](docs/features/causal-diff.md).
 
 ## Causal model
 

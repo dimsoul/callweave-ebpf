@@ -25,7 +25,17 @@ The executable is the authoritative source for the complete option list:
 ./callweave --epoll --exec PROGRAM -- [ARGS...]
 ./callweave --libuv --exec PROGRAM -- [ARGS...]
 ./callweave --libevent --exec PROGRAM -- [ARGS...]
+./callweave diff BASELINE.jsonl CANDIDATE.jsonl [--report PATH] [--format text|json]
 ```
+
+## Offline run comparison
+
+`diff` compares detailed JSONL from two runs without root, BTF, or a live
+target. Deltas are candidate minus baseline. `--report` creates a separate
+self-contained HTML comparison; `--format json` emits machine-readable
+nanosecond statistics. Use matching capture settings and `--verbose` for
+epoll/libuv/libevent captures: `--live` filters short events, and summary-only
+output lacks samples. See [causal diff](../features/causal-diff.md).
 
 ## Output detail modes
 
@@ -75,6 +85,13 @@ See [io_uring](../features/io-uring.md), [epoll](../features/epoll.md), [libuv](
 ## Capture and export controls
 
 - `--duration SEC`: stop after a fixed duration.
+- `--flight-recorder`: retain recent events in memory, then export after a
+  trigger. Supply `--trigger-latency-ms MS` for completed latency and/or
+  `--trigger-age-ms MS` for an observed unfinished stage. `--history-sec` (default 5),
+  `--after-trigger-sec` (default 2), and `--flight-memory-mb` (default 16) set
+  the window/budget. Requires `--output` or `--report`; implies JSON and
+  unfiltered collection, rejects detail filters, `--max-events`, and `--blame`.
+  See [trigger boundaries and limits](../features/flight-recorder.md).
 - `--max-events N`: stop after matching detailed events or chains.
 - `--format text|json`: select terminal text or JSON Lines.
 - `--output PATH`: write JSON Lines to a file.

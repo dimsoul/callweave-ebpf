@@ -14,6 +14,12 @@
 /test/trace_unfinished_test
 /callweave-unfinished-tests/
 /callweave-blame-tests/
+/callweave-diff-tests/
+/callweave-flight-tests/
+/test/trace_flight_test
+/test/trace_flight_unit
+/test/trace_flight_age_unit
+/test/__pycache__/
 /test/trace_output_test
 /test/trace_blame_unit
 /test/trace_blame_epoll

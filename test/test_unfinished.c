@@ -22,6 +22,8 @@ __attribute__((noinline)) void worker_task(void *key)
     __asm__ volatile("" : : "r"(key) : "memory");
     if (!strcmp(scenario, "worker-return"))
         sleep(30);
+    if (!strcmp(scenario, "worker-recover"))
+        usleep(700000);
     usleep(10000);
 }
 
@@ -37,6 +39,8 @@ __attribute__((noinline)) void unfinished_callback(int fd)
     uint64_t value;
     if (!strcmp(scenario, "callback-return"))
         sleep(30);
+    if (!strcmp(scenario, "callback-recover"))
+        usleep(700000);
     if (read(fd, &value, sizeof(value)) != sizeof(value))
         perror("eventfd read");
 }
@@ -78,7 +82,7 @@ int main(int argc, char **argv)
     if (argc != 2) {
         fprintf(stderr, "usage: %s target-entry|worker-return|final-entry|"
                 "final-return|complete|callback-entry|callback-return|"
-                "callback-complete|io-dispatch\n", argv[0]);
+                "callback-complete|worker-recover|callback-recover|io-dispatch\n", argv[0]);
         return 2;
     }
     scenario = argv[1];
@@ -89,7 +93,7 @@ int main(int argc, char **argv)
         return epoll_case();
     if (strcmp(scenario, "target-entry") && strcmp(scenario, "worker-return") &&
         strcmp(scenario, "final-entry") && strcmp(scenario, "final-return") &&
-        strcmp(scenario, "complete")) {
+        strcmp(scenario, "complete") && strcmp(scenario, "worker-recover")) {
         fprintf(stderr, "unknown scenario: %s\n", scenario);
         return 2;
     }

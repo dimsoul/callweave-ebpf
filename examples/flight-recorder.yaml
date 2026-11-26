@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+target:
+  function: flight_work
+hops:
+  - source: flight_submit
+    source_arg: 1
+    target: flight_work
+    target_arg: 1

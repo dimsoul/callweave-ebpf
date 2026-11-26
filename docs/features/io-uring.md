@@ -109,12 +109,50 @@ HTML. Probes are detached before that bounded drain, so a continuously running
 target cannot keep finalization alive. This also prevents the completion limit
 from cutting otherwise matched CQE-to-callback hops out of the final report.
 
-`user_data` is displayed as application context; it is not used as the unique
-correlation key because applications may reuse it. Multishot requests remain
+SQE-to-CQE correlation uses the kernel request identity, not `user_data` alone.
+**Callback correlation is different:** it uses `(global PID, user_data)` and
+stores only the most recent CQE per key. Keep keys unique across outstanding
+callback dispatches in the process, including across different rings. Reusing
+a key, or multiple multishot CQEs before one callback, can overwrite context;
+this is not a lossless per-CQE callback queue. Multishot requests remain
 pending while `IORING_CQE_F_MORE` is set. With `IORING_SETUP_SQPOLL`, the
 kernel submission tracepoint can run in the polling thread, so callweave uses
 the request's owning task for PID filtering but cannot collect that original
 task's user stack at that later point.
+
+### Unfinished callback dispatch
+
+With `--io-callback`, stopping capture also reports CQEs whose configured
+callback entry was not observed (`state: 7`, `status: "open_at_stop"`). These
+are separate from requests still waiting for a final CQE (`state: 3`). The
+observed wait is CQE-to-cutoff; no callback thread or execution is invented.
+It is not proof of a hang: the application may intentionally discard that CQE,
+use a different callback, or batch dispatches.
+
+Flight recorder `--trigger-age-ms` can trigger on this stage without waiting
+for the callback to run. Manual test, from two terminals in the repository:
+
+```sh
+# Terminal 1: prints its PID, starts after two seconds, then withholds callback.
+./test/trace_io_uring_test --callback-pending
+```
+
+```sh
+# Terminal 2: replace PID with the printed PID; attach before the NOP completes.
+sudo ./callweave -p PID --io-uring \
+  --io-callback process_io_completion --io-callback-arg 1 \
+  --flight-recorder --trigger-age-ms 200 \
+  --history-sec 1 --after-trigger-sec 1 --duration 10 \
+  --output ./flight-io-callback.jsonl --report ./flight-io-callback.html
+```
+
+The target waits up to 30 seconds and can be stopped with Ctrl+C. For an
+automated test without the manual attach race, run
+`sudo python3 test/test_flight_io_callback.py`. `--callback-recover` instead
+delays callback entry by 700 ms, and `--callback-fast` enters promptly. If the
+request recovers in the post-trigger window, trigger evidence remains but it
+is not exported as open at stop. Dropping a callback detail because its ring
+is full does not leave pending state; `callback_dropped` reports that loss.
 
 JSON Lines output is available for automation:
 
