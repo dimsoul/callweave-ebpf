@@ -115,7 +115,7 @@ Callweave complements sampling profilers and distributed tracing. A profiler sho
 | Cross-thread work | Up to eight handoffs with queue and work latency for every hop | [Async call chains](docs/features/async-call-chain.md) |
 | Thread pools | Pending and active work, worker observations, tail latency, and deterministic bottleneck hints | [Queue diagnostics](docs/features/queue-diagnostics.md) |
 | Run comparison | Offline good/bad JSONL comparison by function path, with stage deltas and sample coverage | [Causal diff](docs/features/causal-diff.md) |
-| Intermittent spikes / stuck operations | Bounded history, completed-latency or unfinished-age triggers, and post-trigger incident export | [Flight recorder](docs/features/flight-recorder.md) |
+| Intermittent spikes / stuck operations | Bounded history, latency/age triggers, and automatic same-thread callback attribution in native event-loop incident reports | [Flight recorder](docs/features/flight-recorder.md) |
 | epoll | Wait batches, ready-to-I/O dispatch, FD lifetime, wake sources, callback timing, callback futex/waker attribution, ET/ONESHOT diagnostics, and waiter fairness | [epoll diagnostics](docs/features/epoll.md) |
 | io_uring | SQE-to-CQE latency, io-wq behavior, ring pressure, errors, linked requests, resources, and optional user callback correlation | [io_uring diagnostics](docs/features/io-uring.md) |
 | libuv | Automatic native `uv_poll_t` handle, FD, and callback discovery over the epoll tracer | [libuv adapter](docs/runtimes/libuv.md) |

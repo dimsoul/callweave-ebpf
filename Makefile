@@ -134,7 +134,7 @@ $(BINARY): src/callweave.c src/core/capture_control.c \
 		src/analysis/blame_view.h \
 		src/core/fd_resources.c \
 		src/async/async_output.c src/config.c \
-		src/epoll/epoll.c src/epoll/epoll_report.c \
+		src/epoll/epoll.c src/epoll/epoll_report.c src/epoll/epoll_blame.c \
 		src/epoll/epoll_resources.c \
 		src/libuv/libuv.c \
 		src/libevent/libevent.c src/runtime/runtime_adapter.c \
@@ -165,7 +165,7 @@ $(BINARY): src/callweave.c src/core/capture_control.c \
 		src/core/fd_resources.c \
 		src/flight/recorder.c src/flight/capture.c src/flight/age.c \
 		src/async/async_output.c src/config.c \
-		src/epoll/epoll.c src/epoll/epoll_report.c \
+		src/epoll/epoll.c src/epoll/epoll_report.c src/epoll/epoll_blame.c \
 		src/epoll/epoll_resources.c \
 		src/libuv/libuv.c \
 		src/libevent/libevent.c src/runtime/runtime_adapter.c \

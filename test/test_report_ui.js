@@ -87,6 +87,16 @@ function testReport(file) {
   assert.equal(document.getElementById('sequence-view').hidden, true);
   if (hasBlame) assert(document.getElementById('blame-content').textContent.length);
   const blame = hasBlame ? vm.runInContext('blameReport', context) : null;
+  if (blame && blame.incident) {
+    const text = document.getElementById('blame-content').textContent;
+    assert(text.includes('Incident window and stop-time snapshot'));
+    assert(text.includes('lower bounds, not completed calls'));
+    assert(!text.includes('Capture-wide:'));
+    for (const c of blame.callbacks) {
+      if (c.state === 'return_pending') assert.equal(c.end_ns, '0');
+      if (c.state === 'entry_pending') assert.equal(c.start_ns, '0');
+    }
+  }
   if (blame && blame.affected_callbacks) {
     const select = document.getElementById('blame-content').children
       .find(n => n.tag === 'label').children.find(n => n.tag === 'select');
@@ -95,6 +105,10 @@ function testReport(file) {
       select.onchange();
       const text = document.getElementById('blame-content').textContent;
       assert(text.includes('Evidence: ready +'));
+      if (blame.version >= 2) {
+        assert(text.includes('Inspect function, thread and timestamps'));
+        assert(text.includes('remains unexplained'));
+      }
       assert(!text.includes('NaN') && !text.includes('undefined'));
     }
   }

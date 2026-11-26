@@ -7,12 +7,20 @@ import os
 from pathlib import Path
 import re
 import signal
+import shlex
 import subprocess
 import tempfile
 import time
 
 
 def offline():
+    with tempfile.TemporaryDirectory(prefix="callweave-blame-snapshot-") as directory:
+        binary = str(Path(directory) / "snapshot")
+        subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=gnu11", "-O2",
+                        "-Wall", "-Wextra", "-Wpedantic", "-Isrc",
+                        "test/test_blame_snapshot_unit.c", "src/epoll/epoll_blame.c",
+                        "src/analysis/callback_blame.c", "-o", binary], check=True, timeout=30)
+        subprocess.run([binary], check=True, timeout=5)
     subprocess.run(["./test/trace_flight_unit"], check=True, timeout=5)
     subprocess.run(["./test/trace_flight_age_unit"], check=True, timeout=5)
     subprocess.run(["./callweave", "--check-config", "examples/flight-recorder.yaml"], check=True, timeout=3)
@@ -25,7 +33,7 @@ def offline():
         ["--flight-recorder", "--flight-memory-mb", "257"],
     ]
     base = ["--flight-recorder", "--trigger-latency-ms", "10", "--epoll", "--report", "unused.html"]
-    options += [[*base, *extra] for extra in (["--blame"], ["--live"], ["--summary-only"],
+    options += [[*base, *extra] for extra in (["--live"], ["--summary-only"],
                                             ["--max-events", "1"], ["--min-epoll-wait-us", "1"])]
     for args in options:
         result = subprocess.run(["./callweave", *args], capture_output=True, timeout=3)

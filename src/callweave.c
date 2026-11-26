@@ -1466,13 +1466,13 @@ int main(int argc, char **argv)
     if (flight_enabled) {
         if ((!flight.threshold_ns && !flight.age_threshold_ns) || (!output_path && !report_path) ||
             (!output.show_async && !output.epoll_mode && !output.io_uring_mode) ||
-            check_config || output.max_events || blame_enabled || epoll_threshold_option_seen ||
+            check_config || output.max_events || epoll_threshold_option_seen ||
             (epoll_output_option_seen && output.epoll_output_mode != CW_EPOLL_OUTPUT_VERBOSE) ||
             output.min_total_ns || output.min_queue_ns || output.min_work_ns ||
             output.io_uring_min_latency_ns || output.io_uring_errors_only) {
             fprintf(stderr, "--flight-recorder requires async/epoll/libuv/libevent/io-uring, "
                 "--trigger-latency-ms or --trigger-age-ms, and --output or --report; incompatible with detail filters, "
-                "--live, --summary-only, --max-events, --blame or --check-config\n");
+                "--live, --summary-only, --max-events or --check-config\n");
             error = 2;
             goto cleanup;
         }
@@ -1528,6 +1528,10 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     output.json_output = json_output;
+    /* Native incident reports automatically attribute the retained window. */
+    if (flight_enabled && output.epoll_mode && !output.show_async &&
+        (epoll_callback_name || output.libuv_mode || output.libevent_mode))
+        blame_enabled = true;
     if (blame_enabled && (!output.epoll_mode || output.show_async ||
         (!epoll_callback_name && !output.libuv_mode && !output.libevent_mode))) {
         fprintf(stderr, "--blame requires --libuv, --libevent, or standalone "
@@ -3591,6 +3595,14 @@ cleanup:
             if (drain_error < 0 && !error) error = drain_error;
         }
         cw_flight_freeze(&flight, flight.stopped_ns);
+        if (output.callback_blame && finalize_outputs) {
+            uint64_t anchor = flight.triggered ? flight.trigger_ns : flight.stopped_ns;
+            uint64_t start = anchor > flight.history_ns ? anchor - flight.history_ns : 0;
+            if (start < flight.started_ns) start = flight.started_ns;
+            cw_callback_blame_window(output.callback_blame, start, flight.stopped_ns,
+                                     flight.capacity_evicted, flight.dropped);
+            cw_epoll_capture_blame_snapshot(&output, flight.stopped_ns);
+        }
         flight_metadata = cw_flight_metadata(&flight);
         if (!flight_metadata) { error = -ENOMEM; finalize_outputs = false; }
         if (finalize_outputs) {

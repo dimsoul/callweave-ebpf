@@ -58,6 +58,9 @@ and stop-time open records. `--trigger-age-ms` can trigger before a request
 completes; its `age_evidence` is preserved separately even if it later recovers.
 Report generation is deferred; this is not continuous
 disk logging or a guarantee of loss-free history.
+For epoll callback, libuv and libevent captures, **Blame** is automatically added
+to the incident report. It includes clipped completed evidence and stop-time
+running/pending observations, with lower bounds and missing coverage explicit.
 
 ## Comparing two captures
 
@@ -82,6 +85,10 @@ view compares multiple callback invocations from the capture to identify
 same-thread execution overlapping another callback's ready-to-entry wait.
 It retains nanosecond boundaries, displays named victims, and keeps missing
 evidence unexplained. See [scope, formulas, limits, and testing](../features/callback-blame.md).
+In flight-recorder mode this analysis is incident-scoped, not capture-wide.
+Execution still in progress is labeled **at least**, and ready-only FDs do not
+receive an invented callback identity. Expand **Inspect function, thread and
+timestamps** to see exact evidence for an occupier or waiting observation.
 
 ## Unfinished operations at capture stop
 

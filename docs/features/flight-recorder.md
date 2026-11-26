@@ -162,11 +162,56 @@ Without `--output`, retained JSON goes to stdout at stop (including when only
 `--report` is specified). Status messages go to stderr.
 
 `--live`, `--summary-only`, slow-detail filters, `--io-errors-only`,
-`--max-events`, and `--blame` are rejected. A config file's filters also count:
+and `--max-events` are rejected. A config file's filters also count:
 use an unfiltered config such as the example above. Filtering the fast context
 away would defeat the recorder's purpose. Native API registration and FD
 learning remain active while details are buffered; symbol/report processing
 is deferred until export.
+
+### Automatic incident attribution
+
+With `--libuv`, `--libevent`, or `--epoll --epoll-callback`, the recorder now
+automatically enables **Blame**. Explicit `--blame` is also accepted. Generic
+async, bare epoll I/O dispatch, and io_uring do not acquire callback attribution.
+
+The analyzer replays only retained callback details and adds frozen stop-time
+observations: matched callbacks still running, and still-ready FDs whose callback
+entry has not been observed. It does not collect a separate capture-wide callback
+history. Running calls have no invented return; ready-only FDs have no inferred
+callback function or execution. The observed polling thread is used for ready
+FDs, so an overlap does not prove that the FD was intended for that callback
+or could not have been handed off to another thread.
+
+Analysis uses kernel event timestamps, clipped to `[max(capture start, trigger
+receipt time - history), capture stop]`. Without a trigger the anchor is capture
+stop. This event-time range is distinct from raw receipt-time retention. A long
+operation's earlier portions can therefore appear in Sequence but be excluded
+from Blame. Evicted/missing evidence remains unexplained; the analyzer does not
+reconstruct callbacks that were dropped from the window.
+
+Open occupiers and pending FDs get retention priority before completed callbacks
+are replayed. The separate analysis budget is 4,096 observations and 32,768 edges;
+each of the two frozen-map scans examines at most 4,096 keys. Omissions and scan
+budget hits are reported. Current ready batch, process/thread IDs and FD/epoll
+generations must match before a pending FD is attributed. Running frames remain
+valid even if the callback has closed its FD. Nested/reentrant execution is
+conservatively excluded as before. Kernel drop counters still cover the full
+capture, whereas overlap totals describe the incident window only.
+
+Reproduce a callback still occupying the loop while two other FDs wait:
+
+```sh
+sudo ./callweave --libevent --flight-recorder --trigger-age-ms 200 \
+  --history-sec 1 --after-trigger-sec 0 --duration 6 --epoll-top 1 \
+  --output ./flight-blame.jsonl --report ./flight-blame.html \
+  --exec ./test/trace_blame_libevent -- --age-blame
+```
+
+Open **Blame** and select `slow_callback`. Execution is marked **at least**;
+waiting FDs are explicitly labeled **callback entry unobserved**. Expand
+**Inspect function, thread and timestamps** for exact boundaries. Set
+`--after-trigger-sec 1` to allow recovery and compare completed evidence.
+See [Callback blame](callback-blame.md) for formulas and limits.
 
 Retention uses **userspace monotonic receipt time**, not wall time or exact
 kernel occurrence order across ring buffers. Before triggering, records older
@@ -256,6 +301,7 @@ python3 test/test_flight.py
 sudo python3 test/test_flight.py --live
 sudo python3 test/test_flight_age.py
 sudo python3 test/test_flight_io_callback.py
+sudo python3 test/test_flight_blame.py
 ```
 
 The first command runs bounded-buffer and CLI tests without BPF privileges.
@@ -270,3 +316,5 @@ The fourth covers CQE-to-callback pending/normal/recovery, disabled callback
 tracing, stop-time snapshots and actual callback-ring overflow without false
 pending entries. For a two-terminal manual test, see
 [the io_uring callback wait example](io-uring.md#unfinished-callback-dispatch).
+The last test covers automatic attribution on epoll, libuv and libevent with
+normal/slow callbacks, open occupiers, and recovery, including explicit `--blame`.

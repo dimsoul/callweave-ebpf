@@ -90,7 +90,9 @@ See [io_uring](../features/io-uring.md), [epoll](../features/epoll.md), [libuv](
   `--trigger-age-ms MS` for an observed unfinished stage. `--history-sec` (default 5),
   `--after-trigger-sec` (default 2), and `--flight-memory-mb` (default 16) set
   the window/budget. Requires `--output` or `--report`; implies JSON and
-  unfiltered collection, rejects detail filters, `--max-events`, and `--blame`.
+  unfiltered collection, rejects detail filters and `--max-events`. Callback
+  captures on epoll/libuv/libevent automatically include incident-scoped Blame;
+  explicit `--blame` is also accepted for those modes.
   See [trigger boundaries and limits](../features/flight-recorder.md).
 - `--max-events N`: stop after matching detailed events or chains.
 - `--format text|json`: select terminal text or JSON Lines.

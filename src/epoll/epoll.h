@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 struct output_options;
+void cw_epoll_capture_blame_snapshot(struct output_options *, uint64_t cutoff);
 struct cw_epoll_event;
 void cw_epoll_observe_ready(struct output_options *, const struct cw_epoll_event *);
 struct cw_epoll_futex_wait;

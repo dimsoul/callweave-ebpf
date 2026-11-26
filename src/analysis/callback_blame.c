@@ -38,6 +38,26 @@ static bool same_thread(const struct cw_blame_callback *a,
     return a->global_pid == b->global_pid && a->global_tid == b->global_tid;
 }
 
+void cw_callback_blame_window(struct cw_callback_blame *b,
+                              uint64_t start, uint64_t end,
+                              uint64_t evicted, uint64_t dropped)
+{
+    if (!b) return;
+    b->incident = true;
+    b->window_start_ns = start;
+    b->window_end_ns = end;
+    b->history_evicted = evicted;
+    b->history_dropped = dropped;
+    b->analyzed = false;
+}
+
+static uint64_t clip(const struct cw_callback_blame *b, uint64_t ns)
+{
+    if (!b->incident) return ns;
+    if (ns < b->window_start_ns) return b->window_start_ns;
+    return ns > b->window_end_ns ? b->window_end_ns : ns;
+}
+
 void cw_callback_blame_add(struct cw_callback_blame *blame,
                            const struct cw_blame_callback *callback)
 {
@@ -45,10 +65,20 @@ void cw_callback_blame_add(struct cw_callback_blame *blame,
 
     if (!blame || !callback)
         return;
+    bool ready = callback->state == CW_BLAME_READY;
+    uint64_t until = callback->state == CW_BLAME_COMPLETE ?
+        callback->end_ns : callback->observed_until_ns;
     if (!callback->global_pid || !callback->global_tid || !callback->ready_ns ||
-        callback->ready_ns > callback->start_ns ||
-        callback->start_ns >= callback->end_ns) {
+        callback->state < CW_BLAME_COMPLETE || callback->state > CW_BLAME_READY ||
+        (callback->state != CW_BLAME_COMPLETE && (!blame->incident || callback->end_ns)) ||
+        (ready ? (callback->start_ns || callback->ready_ns >= until) :
+                 (callback->ready_ns > callback->start_ns || callback->start_ns >= until))) {
         blame->invalid++;
+        return;
+    }
+    if (blame->incident && (until <= blame->window_start_ns ||
+                            callback->ready_ns >= blame->window_end_ns)) {
+        blame->outside_window++;
         return;
     }
     if (blame->count == CW_BLAME_MAX_CALLBACKS) {
@@ -58,7 +88,8 @@ void cw_callback_blame_add(struct cw_callback_blame *blame,
     for (i = 0; i < blame->count; i++) {
         const struct cw_blame_callback *old = &blame->callbacks[i];
 
-        if (same_thread(old, callback) && old->start_ns == callback->start_ns &&
+        if (same_thread(old, callback) && old->state == callback->state &&
+            old->ready_ns == callback->ready_ns && old->start_ns == callback->start_ns &&
             old->end_ns == callback->end_ns && old->address == callback->address &&
             old->key == callback->key && old->fd == callback->fd) {
             blame->duplicates++;
@@ -109,7 +140,12 @@ void cw_callback_blame_analyze(struct cw_callback_blame *blame)
 
         c->impact_ns = c->explained_ns = c->victims = 0;
         c->overlapping = false;
-        blame->wait_ns += c->start_ns - c->ready_ns;
+        c->wait_from_ns = clip(blame, c->ready_ns);
+        c->wait_until_ns = clip(blame, c->state == CW_BLAME_READY ? c->observed_until_ns : c->start_ns);
+        c->exec_from_ns = c->state == CW_BLAME_READY ? 0 : clip(blame, c->start_ns);
+        c->exec_until_ns = c->state == CW_BLAME_READY ? 0 :
+            clip(blame, c->state == CW_BLAME_RUNNING ? c->observed_until_ns : c->end_ns);
+        blame->wait_ns += c->wait_until_ns - c->wait_from_ns;
     }
     /* Nested/reentrant callbacks cannot be treated as independent occupiers.
      * Conservatively exclude BOTH intervals, including malformed crossings.
@@ -121,7 +157,7 @@ void cw_callback_blame_analyze(struct cw_callback_blame *blame)
             struct cw_blame_callback *b = &blame->callbacks[j];
 
             if (same_thread(a, b) &&
-                overlap(a->start_ns, a->end_ns, b->start_ns, b->end_ns))
+                overlap(a->exec_from_ns, a->exec_until_ns, b->exec_from_ns, b->exec_until_ns))
                 a->overlapping = b->overlapping = true;
         }
         blame->overlapping_callbacks += a->overlapping;
@@ -137,8 +173,8 @@ void cw_callback_blame_analyze(struct cw_callback_blame *blame)
 
             if (i == j || !same_thread(blocker, victim))
                 continue;
-            ns = overlap(blocker->start_ns, blocker->end_ns,
-                         victim->ready_ns, victim->start_ns);
+            ns = overlap(blocker->exec_from_ns, blocker->exec_until_ns,
+                         victim->wait_from_ns, victim->wait_until_ns);
             if (!ns)
                 continue;
             blocker->impact_ns += ns;
@@ -167,8 +203,8 @@ void cw_callback_blame_analyze(struct cw_callback_blame *blame)
 
             if (index == j || !same_thread(blocker, victim))
                 continue;
-            ns = overlap(blocker->start_ns, blocker->end_ns,
-                         victim->ready_ns, victim->start_ns);
+            ns = overlap(blocker->exec_from_ns, blocker->exec_until_ns,
+                         victim->wait_from_ns, victim->wait_until_ns);
             if (!ns)
                 continue;
             blame->edges[blame->edge_count++] = (struct cw_blame_edge){
@@ -207,8 +243,12 @@ int cw_callback_blame_write_json(FILE *stream,
     if (!blame)
         return fputs("null", stream) == EOF ? -1 : 0;
     fprintf(stream,
-            "{\"type\":\"callback_blame\",\"version\":1,"
-            "\"scope\":\"retained_ready_matched_completed_callbacks\","
+            "{\"type\":\"callback_blame\",\"version\":2,"
+            "\"scope\":\"%s\",\"incident\":%s,"
+            "\"window_start_ns\":\"%" PRIu64 "\",\"window_end_ns\":\"%" PRIu64 "\","
+            "\"history_evicted\":%" PRIu64 ",\"history_dropped\":%" PRIu64 ","
+            "\"outside_window\":%" PRIu64 ",\"snapshot_skipped\":%" PRIu64 ","
+            "\"snapshot_budget_hits\":%" PRIu64 ","
             "\"kernel_counters_available\":%s,"
             "\"clock\":\"monotonic_ns\",\"retained\":%zu,"
             "\"omitted\":%" PRIu64 ",\"invalid\":%" PRIu64
@@ -218,6 +258,10 @@ int cw_callback_blame_write_json(FILE *stream,
             "\"affected_callbacks\":%u,\"wait_ns\":%" PRIu64
             ",\"explained_ns\":%" PRIu64 ",\"unexplained_ns\":%" PRIu64
             ",\"callbacks\":[",
+            blame->incident ? "incident_window_and_stop_snapshot" : "retained_ready_matched_completed_callbacks",
+            blame->incident ? "true" : "false", blame->window_start_ns, blame->window_end_ns,
+            blame->history_evicted, blame->history_dropped, blame->outside_window,
+            blame->snapshot_skipped, blame->snapshot_budget_hits,
             blame->kernel_counters_available ? "true" : "false",
             blame->count, blame->omitted, blame->invalid, blame->duplicates,
             blame->omitted_edges, blame->transport_dropped, blame->unmatched,
@@ -235,13 +279,19 @@ int cw_callback_blame_write_json(FILE *stream,
                 "\"fd\":%d,\"key\":\"0x%016" PRIx64 "\","
                 "\"address\":\"0x%016" PRIx64 "\","
                 "\"ready_ns\":\"%" PRIu64 "\",\"start_ns\":\"%" PRIu64 "\","
-                "\"end_ns\":\"%" PRIu64 "\",\"duration_ns\":%" PRIu64
+                "\"end_ns\":\"%" PRIu64 "\",\"state\":\"%s\","
+                "\"observed_until_ns\":\"%" PRIu64 "\","
+                "\"wait_from_ns\":\"%" PRIu64 "\",\"wait_until_ns\":\"%" PRIu64 "\","
+                "\"exec_from_ns\":\"%" PRIu64 "\",\"exec_until_ns\":\"%" PRIu64 "\","
+                "\"duration_ns\":%" PRIu64
                 ",\"wait_ns\":%" PRIu64 ",\"impact_ns\":%" PRIu64
                 ",\"explained_ns\":%" PRIu64 ",\"victims\":%u,"
                 "\"overlapping\":%s}",
                 c->pid, c->tid, c->global_pid, c->global_tid, c->fd,
                 c->key, c->address, c->ready_ns, c->start_ns, c->end_ns,
-                c->end_ns - c->start_ns, c->start_ns - c->ready_ns,
+                c->state == CW_BLAME_READY ? "entry_pending" : c->state == CW_BLAME_RUNNING ? "return_pending" : "complete",
+                c->observed_until_ns, c->wait_from_ns, c->wait_until_ns, c->exec_from_ns, c->exec_until_ns,
+                c->exec_until_ns - c->exec_from_ns, c->wait_until_ns - c->wait_from_ns,
                 c->impact_ns, c->explained_ns, c->victims,
                 c->overlapping ? "true" : "false");
     }
@@ -263,17 +313,25 @@ void cw_callback_blame_print(FILE *stream,
     if (!blame)
         return;
     fprintf(stream, "\nCallback blame (observed same-thread occupancy)\n"
-            "  Scope       : %zu retained, ready-matched completed callbacks\n"
+            "  Scope       : %zu retained observations (%s)\n"
             "  Wait        : %.3f ms; explained=%.3f ms; unexplained=%.3f ms\n"
-            "  Affected    : %u callbacks\n"
+            "  Affected    : %u waiting observations\n"
             "  Coverage    : omitted=%" PRIu64 " ring-dropped=%" PRIu64
             " unmatched=%" PRIu64 " depth-overflow=%" PRIu64 " invalid=%" PRIu64 "\n"
             "  Conservative: %u nested/overlapping callbacks excluded as blockers\n"
             "  Evidence is occupancy, not CPU time or predicted speedup.\n",
-            blame->count, blame->wait_ns / 1e6, blame->explained_ns / 1e6,
+            blame->count, blame->incident ? "incident window + stop-time snapshot" : "ready-matched completed callbacks",
+            blame->wait_ns / 1e6, blame->explained_ns / 1e6,
             (blame->wait_ns - blame->explained_ns) / 1e6, blame->affected_callbacks,
             blame->omitted, blame->transport_dropped, blame->unmatched,
             blame->depth_overflow, blame->invalid, blame->overlapping_callbacks);
+    if (blame->incident)
+        fprintf(stream, "  Window      : [%" PRIu64 ", %" PRIu64 "] monotonic ns; durations clipped to window\n"
+                "  History     : capacity-evicted=%" PRIu64 " dropped=%" PRIu64
+                " snapshot-skipped=%" PRIu64 " snapshot-budget-hits=%" PRIu64 "\n"
+                "  Open calls use the stop cutoff, NOT a return. Ready-only FDs are not confirmed callback invocations.\n",
+                blame->window_start_ns, blame->window_end_ns, blame->history_evicted,
+                blame->history_dropped, blame->snapshot_skipped, blame->snapshot_budget_hits);
     if (!blame->kernel_counters_available)
         fputs("  Coverage note: kernel drop/unmatched counters unavailable; zeros above are unknown.\n", stream);
     for (rank = 0; rank < 5; rank++) {
@@ -288,19 +346,21 @@ void cw_callback_blame_print(FILE *stream,
         shown[best] = true;
         const struct cw_blame_callback *c = &blame->callbacks[best];
         fprintf(stream, "  #%zu %s [PID %u/TID %u fd=%d]\n"
-                "       execution=%.3f ms  victims=%u  overlap=%.3f ms  amplification=%.2fx\n",
+                "       execution=%s%.3f ms  victims=%u  overlap=%.3f ms  amplification=%.2fx\n",
                 best + 1, c->name, c->pid, c->tid, c->fd,
-                (c->end_ns - c->start_ns) / 1e6, c->victims, c->impact_ns / 1e6,
-                (double)c->impact_ns / (c->end_ns - c->start_ns));
+                c->state == CW_BLAME_RUNNING ? "at least " : "",
+                (c->exec_until_ns - c->exec_from_ns) / 1e6, c->victims, c->impact_ns / 1e6,
+                (double)c->impact_ns / (c->exec_until_ns - c->exec_from_ns));
         size_t displayed = 0;
         for (i = 0; i < blame->edge_count && displayed < 3; i++) {
             const struct cw_blame_edge *edge = &blame->edges[i];
             if (edge->blocker != best)
                 continue;
             const struct cw_blame_callback *v = &blame->callbacks[edge->victim];
-            fprintf(stream, "       -> #%u %s fd=%d: %.3f / %.3f ms dispatch wait\n",
+            fprintf(stream, "       -> #%u %s fd=%d: %.3f / %s%.3f ms dispatch wait\n",
                     edge->victim + 1, v->name, v->fd, edge->overlap_ns / 1e6,
-                    (v->start_ns - v->ready_ns) / 1e6);
+                    v->state == CW_BLAME_READY ? "at least " : "",
+                    (v->wait_until_ns - v->wait_from_ns) / 1e6);
             displayed++;
         }
         if (c->victims > displayed)

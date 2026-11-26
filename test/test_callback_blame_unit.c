@@ -49,6 +49,65 @@ int main(int argc, char **argv)
     CHECK(cw_html_report_end_blame(file, NULL, 0, b) == 0);
     CHECK(fclose(file) == 0);
     cw_callback_blame_destroy(b);
+    /* An open occupier and ready-only victims: no invented entry/return. */
+    b = cw_callback_blame_create();
+    CHECK(b);
+    cw_callback_blame_window(b, 100, 200, 3, 2);
+    struct cw_blame_callback open = {
+        .state = CW_BLAME_RUNNING, .ready_ns = 10, .start_ns = 50,
+        .observed_until_ns = 200, .global_pid = 1, .global_tid = 1,
+        .name = "still_running", .fd = 3,
+    };
+    cw_callback_blame_add(b, &open);
+    struct cw_blame_callback waiting = {
+        .state = CW_BLAME_READY, .ready_ns = 80, .observed_until_ns = 200,
+        .global_pid = 1, .global_tid = 1, .fd = 4, .name = "ready fd=4",
+    };
+    cw_callback_blame_add(b, &waiting);
+    cw_callback_blame_add(b, &waiting); /* Duplicate snapshot. */
+    waiting.global_tid = 2;
+    cw_callback_blame_add(b, &waiting);
+    waiting.global_tid = 1; waiting.ready_ns = 201;
+    cw_callback_blame_add(b, &waiting); /* Invalid cutoff. */
+    cw_callback_blame_analyze(b);
+    CHECK(b->count == 3 && b->duplicates == 1 && b->invalid == 1);
+    CHECK(b->callbacks[0].end_ns == 0 && b->callbacks[1].start_ns == 0);
+    CHECK(b->callbacks[0].impact_ns == 100 && b->callbacks[0].victims == 1);
+    CHECK(b->wait_ns == 200 && b->explained_ns == 100 && b->edge_count == 1);
+    CHECK(b->callbacks[0].exec_from_ns == 100 && b->callbacks[0].exec_until_ns == 200);
+    CHECK(b->callbacks[1].exec_from_ns == 0 && b->callbacks[1].exec_until_ns == 0);
+    if (argc > 3) {
+        file = fopen(argv[3], "w"); CHECK(file);
+        CHECK(cw_html_report_begin_mode(file, "libevent") == 0);
+        CHECK(cw_html_report_end_blame(file, NULL, 0, b) == 0);
+        CHECK(fclose(file) == 0);
+    }
+    /* Nested running intervals remain conservatively excluded. */
+    open.start_ns = 120; open.fd = 9;
+    cw_callback_blame_add(b, &open);
+    cw_callback_blame_analyze(b);
+    CHECK(b->overlapping_callbacks == 2 && b->explained_ns == 0);
+    cw_callback_blame_destroy(b);
+
+    b = cw_callback_blame_create();
+    CHECK(b);
+    cw_callback_blame_window(b, 100, 200, 0, 0);
+    struct cw_blame_callback complete = {
+        .ready_ns = 10, .start_ns = 20, .end_ns = 80,
+        .global_pid = 1, .global_tid = 1, .name = "outside history",
+    };
+    cw_callback_blame_add(b, &complete);
+    complete.ready_ns = 210; complete.start_ns = 220; complete.end_ns = 230;
+    cw_callback_blame_add(b, &complete);
+    CHECK(b->outside_window == 2 && b->count == 0);
+    complete.ready_ns = 80; complete.start_ns = 90; complete.end_ns = 140;
+    cw_callback_blame_add(b, &complete);
+    complete.ready_ns = 90; complete.start_ns = 160; complete.end_ns = 220;
+    cw_callback_blame_add(b, &complete);
+    cw_callback_blame_analyze(b);
+    CHECK(b->wait_ns == 60 && b->explained_ns == 40);
+    CHECK(b->callbacks[0].exec_from_ns == 100 && b->callbacks[1].exec_until_ns == 200);
+    cw_callback_blame_destroy(b);
 
     b = cw_callback_blame_create();
     CHECK(b);

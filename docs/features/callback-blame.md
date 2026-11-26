@@ -14,6 +14,11 @@ for 50 ms”, but “A occupied this event-loop thread while B and C were waitin
 It does not yet attribute generic async worker-pool contention, io_uring callback
 delivery, or callbacks without an epoll-ready match.
 
+In [flight-recorder mode](flight-recorder.md#automatic-incident-attribution),
+supported callback captures enable Blame automatically, without another flag.
+That mode analyzes retained incident details plus stop-time open observations,
+not the entire session. Ordinary `--blame` retains its completed-callback scope.
+
 ## Reproduce a blocker and its victims
 
 Build with the usual dependencies; the libevent/libuv test binaries additionally
@@ -97,8 +102,11 @@ simultaneously; it is neither CPU utilization nor predicted speedup.
 
 ## Coverage and conservative exclusions
 
-- Only **ready-matched callbacks with both entry and exit observed** participate.
-  Open operations remain in **Unfinished**, not Blame. Timers without an I/O-ready
+- Ordinary `--blame` uses **ready-matched callbacks with both entry and exit observed**.
+  Flight-recorder Blame additionally uses matched running frames and validated
+  ready-only FDs at stop. Running execution and pending dispatch end at the
+  observation cutoff, not a fabricated exit or entry. Those durations are lower
+  bounds, clipped to the incident window. Timers without an I/O-ready
   match, unprobed callbacks, worker functions and pre-readiness time are outside
   scope. Empty results do not establish that no callback blocked the loop.
 - `ready` is the epoll return observed by the tracer, not the instant a kernel
@@ -128,13 +136,26 @@ simultaneously; it is neither CPU utilization nor predicted speedup.
 
 ## JSON and tests
 
-`--format json` adds one final `type: "callback_blame"`, `version: 1` record,
+`--format json` adds one final `type: "callback_blame"`, `version: 2` record,
 even with no HTML or in summary-only mode. It contains the same analysis embedded
 in HTML: `callbacks`, `edges`, totals and coverage. Callback IDs are zero-based
 in JSON, one-based in the display. `ready_ns`, `start_ns`, and `end_ns` are decimal
 **strings** to preserve exact nanoseconds beyond JavaScript's 53-bit integer
 range; durations remain numbers. Display `pid/tid` are tracer-namespace IDs;
 `global_pid/global_tid` are the host IDs used for correlation.
+
+Version 2 adds `incident`, analysis `window_start_ns`/`window_end_ns`, history
+loss and snapshot coverage counters, and per-observation `state` (`complete`,
+`return_pending`, or `entry_pending`). Unobserved `end_ns`/`start_ns` remain
+`"0"`; `observed_until_ns` is a separate cutoff. `wait_from_ns`/`wait_until_ns`
+and `exec_from_ns`/`exec_until_ns` are the actual clipped analysis boundaries;
+`duration_ns` and `wait_ns` use those boundaries. Ready-only observations have
+zero execution and cannot be blockers. `callbacks`, `affected_callbacks` and
+`victims` retain their JSON field names for compatibility, but in incident mode
+can include ready-only FD observations, not confirmed callback invocations.
+HTML reports show this distinction, uncovered wait, and expandable exact
+function/thread/timestamp evidence. Missing overlaps never prove absence of
+contention or identify the residual time as scheduler overhead.
 
 ```sh
 mkdir -p ./callweave-blame-tests
